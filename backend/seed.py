@@ -124,6 +124,22 @@ USERS = [
              "state": "Delhi", "pincode": "110001", "is_default": True},
         ],
     },
+    {
+        "key": "techno-demo",
+        "email": "demo.student@technoindiaeducation.com",  # allowlisted + confirmed -> student-verified demo
+        "password": "Password1",
+        "email_confirm": True,
+        "full_name": "Techno India Student",
+        "phone": "9765000011",
+        "college": "Techno India",
+        "category_picks": ["notebooks", "student-kits", "exam-essentials"],
+        "student_email_confirmed_at": True,
+        "addresses": [
+            {"label": "Hostel", "full_name": "Techno India Student", "phone": "9765000011",
+             "line1": "Room 12, Techno India Boys Hostel", "city": "Kolkata",
+             "state": "West Bengal", "pincode": "700156", "is_default": True},
+        ],
+    },
 ]
 
 # (name, category_slug, price, stock, popularity) — 28 items across all 12 categories
@@ -270,7 +286,9 @@ def seed(sb) -> None:
     upsert(sb, "addresses", addresses, on_conflict="id")
 
     # 5. Products (deterministic id per seller+name; all owned by demo users)
-    seller_keys = [u["key"] for u in USERS]
+    # Pinned to the original three demo sellers: product ids embed the seller,
+    # so users added to USERS later must not reshuffle the seeded products.
+    seller_keys = [u["key"] for u in USERS[:3]]
     product_rows, product_ids, product_prices = [], {}, {}
     for index, (name, slug, price, stock, popularity) in enumerate(PRODUCTS):
         seller = seller_keys[index % len(seller_keys)]
