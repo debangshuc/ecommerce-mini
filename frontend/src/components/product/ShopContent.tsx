@@ -1,8 +1,15 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Search, SearchX, SlidersHorizontal, Sparkles } from "lucide-react";
+import {
+  ChevronLeft,
+  ChevronRight,
+  Search,
+  SearchX,
+  SlidersHorizontal,
+  Sparkles,
+} from "lucide-react";
 import { categories, getCategoryName } from "@/data/categories";
 import { useAuth } from "@/context/AuthContext";
 import {
@@ -68,6 +75,44 @@ export function ShopContent() {
   const [sort, setSort] = useState<SortOption>("popularity");
   const [drawerOpen, setDrawerOpen] = useState(false);
   const sortTouched = useRef(false);
+
+  const categoryRowRef = useRef<HTMLDivElement>(null);
+  const [categoryScroll, setCategoryScroll] = useState({
+    left: false,
+    right: false,
+  });
+
+  // The hidden-scrollbar tile row always overflows; mouse users can't wheel
+  // it sideways, so chevron buttons + an edge fade make the scroll reachable.
+  const updateCategoryScroll = useCallback(() => {
+    const row = categoryRowRef.current;
+    if (!row) return;
+    setCategoryScroll({
+      left: row.scrollLeft > 4,
+      right: row.scrollLeft + row.clientWidth < row.scrollWidth - 4,
+    });
+  }, []);
+
+  useEffect(() => {
+    updateCategoryScroll();
+    const row = categoryRowRef.current;
+    if (!row) return;
+    row.addEventListener("scroll", updateCategoryScroll, { passive: true });
+    window.addEventListener("resize", updateCategoryScroll);
+    return () => {
+      row.removeEventListener("scroll", updateCategoryScroll);
+      window.removeEventListener("resize", updateCategoryScroll);
+    };
+  }, [updateCategoryScroll]);
+
+  const scrollCategories = (direction: 1 | -1) => {
+    const row = categoryRowRef.current;
+    if (!row) return;
+    row.scrollBy({
+      left: direction * row.clientWidth * 0.8,
+      behavior: "smooth",
+    });
+  };
 
   const [catalog, setCatalog] = useState<Product[]>([]);
   const [items, setItems] = useState<Product[]>([]);
@@ -247,26 +292,53 @@ export function ShopContent() {
       </header>
 
       {/* Category tiles = category filters */}
-      <div
-        role="group"
-        aria-label="Filter by category"
-        className="no-scrollbar -mx-4 mt-8 flex snap-x gap-3 overflow-x-auto px-4 pb-2 sm:mx-0 sm:px-0"
-      >
-        <CategoryCard
-          category={ALL_TILE}
-          productCount={catalog.length}
-          active={category === "all"}
-          onSelect={handleCategorySelect}
-        />
-        {categories.map((item) => (
+      <div className="relative mt-8">
+        <div
+          role="group"
+          aria-label="Filter by category"
+          ref={categoryRowRef}
+          className="no-scrollbar -mx-4 flex snap-x gap-3 overflow-x-auto px-4 pb-2 sm:mx-0 sm:px-0"
+        >
           <CategoryCard
-            key={item.id}
-            category={item}
-            productCount={categoryCounts[item.slug] ?? 0}
-            active={category === item.slug}
+            category={ALL_TILE}
+            productCount={catalog.length}
+            active={category === "all"}
             onSelect={handleCategorySelect}
           />
-        ))}
+          {categories.map((item) => (
+            <CategoryCard
+              key={item.id}
+              category={item}
+              productCount={categoryCounts[item.slug] ?? 0}
+              active={category === item.slug}
+              onSelect={handleCategorySelect}
+            />
+          ))}
+        </div>
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-y-0 right-0 hidden w-12 bg-gradient-to-l from-cream to-transparent sm:block"
+        />
+        {categoryScroll.left && (
+          <button
+            type="button"
+            aria-label="Scroll categories left"
+            onClick={() => scrollCategories(-1)}
+            className="absolute left-0 top-1/2 z-10 hidden h-9 w-9 -translate-y-1/2 place-items-center rounded-full border border-line bg-white text-ink-soft shadow-soft transition-colors hover:text-lavender-700 sm:grid"
+          >
+            <ChevronLeft size={16} />
+          </button>
+        )}
+        {categoryScroll.right && (
+          <button
+            type="button"
+            aria-label="Scroll categories right"
+            onClick={() => scrollCategories(1)}
+            className="absolute right-0 top-1/2 z-10 hidden h-9 w-9 -translate-y-1/2 place-items-center rounded-full border border-line bg-white text-ink-soft shadow-soft transition-colors hover:text-lavender-700 sm:grid"
+          >
+            <ChevronRight size={16} />
+          </button>
+        )}
       </div>
 
       {/* Toolbar */}
