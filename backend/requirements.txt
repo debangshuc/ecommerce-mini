@@ -1,0 +1,7 @@
+# CampusCart backend dependencies (specs/05 — kept minimal)
+fastapi
+uvicorn[standard]
+supabase
+pydantic-settings
+python-multipart
+pyjwt

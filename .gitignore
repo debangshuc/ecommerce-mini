@@ -1,0 +1,6 @@
+# Agent working docs (kept local-only by owner request)
+specs/
+state.md
+
+# Session tooling data
+.commandcode/
