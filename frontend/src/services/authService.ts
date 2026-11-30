@@ -91,3 +91,56 @@ export async function fetchCurrentUser(): Promise<User | null> {
 export function currentSession(): SessionTokens | null {
   return readSession();
 }
+
+// --- Registration flow (F2) -------------------------------------------------
+
+export interface OtpSendResponse {
+  ok: boolean;
+  /** Present only when the backend runs with MOCK_OTP=true. */
+  devOtp?: string;
+}
+
+export async function sendOtp(phone: string): Promise<OtpSendResponse> {
+  return apiFetch<OtpSendResponse>("/auth/otp/send", {
+    method: "POST",
+    body: JSON.stringify({ phone }),
+  });
+}
+
+export async function verifyOtp(
+  phone: string,
+  code: string,
+): Promise<{ verifyToken: string }> {
+  return apiFetch<{ verifyToken: string }>("/auth/otp/verify", {
+    method: "POST",
+    body: JSON.stringify({ phone, code }),
+  });
+}
+
+export interface RegisterPayload {
+  fullName: string;
+  email: string;
+  password: string;
+  phone: string;
+  verifyToken: string;
+  categorySlugs: string[];
+  college?: string;
+}
+
+export async function register(
+  payload: RegisterPayload,
+): Promise<{ message: string }> {
+  return apiFetch<{ message: string }>("/auth/register", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function resendConfirmation(
+  email: string,
+): Promise<{ ok: boolean }> {
+  return apiFetch<{ ok: boolean }>("/auth/resend-confirmation", {
+    method: "POST",
+    body: JSON.stringify({ email }),
+  });
+}

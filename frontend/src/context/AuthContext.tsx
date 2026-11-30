@@ -23,13 +23,6 @@ interface AuthResult {
   error?: string;
 }
 
-interface SignupDetails {
-  fullName: string;
-  email: string;
-  phone: string;
-  interests: string[];
-}
-
 type EditableProfile = Pick<User, "fullName" | "phone" | "college">;
 
 interface AuthContextValue {
@@ -38,7 +31,6 @@ interface AuthContextValue {
   /** true when logged in with a college email (.edu, .ac.in …) */
   isStudent: boolean;
   login: (email: string, password: string, remember: boolean) => Promise<AuthResult>;
-  signup: (details: SignupDetails) => Promise<AuthResult>;
   logout: () => void;
   updateProfile: (data: Partial<EditableProfile>) => void;
   updateInterests: (interests: string[]) => void;
@@ -48,9 +40,6 @@ interface AuthContextValue {
 }
 
 const AuthContext = createContext<AuthContextValue | undefined>(undefined);
-
-const wait = (ms: number) =>
-  new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 function isUser(value: unknown): value is User {
   if (typeof value !== "object" || value === null) return false;
@@ -200,22 +189,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [],
   );
 
-  const signup = useCallback(async (details: SignupDetails) => {
-    await wait(900);
-    setRemember(true);
-    setUser({
-      id: `u-${Date.now()}`,
-      fullName: details.fullName,
-      email: details.email.trim().toLowerCase(),
-      phone: details.phone,
-      phoneVerified: true,
-      college: "",
-      interests: details.interests,
-      addresses: [],
-    });
-    return { ok: true };
-  }, []);
-
   const logout = useCallback(() => {
     void authServiceLogout(); // best-effort revocation + session clear
     setUser(null);
@@ -281,7 +254,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       isHydrated,
       isStudent,
       login,
-      signup,
       logout,
       updateProfile,
       updateInterests,
@@ -294,7 +266,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       isHydrated,
       isStudent,
       login,
-      signup,
       logout,
       updateProfile,
       updateInterests,

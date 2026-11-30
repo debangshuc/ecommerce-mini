@@ -10,13 +10,20 @@ import {
   CheckCircle2,
   GraduationCap,
   Mail,
+  MailCheck,
   Phone,
   User,
 } from "lucide-react";
-import { useAuth } from "@/context/AuthContext";
 import { isCollegeEmail } from "@/lib/student";
 import { signupSchema, type SignupValues } from "@/lib/validation";
 import { cn } from "@/lib/utils";
+import { INTERESTS } from "@/data/interests";
+import {
+  register as registerAccount,
+  resendConfirmation,
+  sendOtp,
+  verifyOtp,
+} from "@/services/authService";
 import { AuthShell } from "@/components/layout/AuthShell";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
@@ -24,18 +31,18 @@ import { InterestPicker } from "@/components/ui/InterestPicker";
 import { OtpInput } from "@/components/ui/OtpInput";
 import { PasswordInput } from "@/components/ui/PasswordInput";
 
-type Step = "details" | "otp" | "interests";
+type Step = "details" | "otp" | "interests" | "done";
 
 const STEPS: { id: Step; label: string }[] = [
   { id: "details", label: "Account" },
   { id: "otp", label: "Verify phone" },
   { id: "interests", label: "Interests" },
+  { id: "done", label: "Confirm" },
 ];
 
 const OTP_LENGTH = 6;
 const RESEND_SECONDS = 30;
-const MAX_ATTEMPTS = 5;
-const DEMO_OTP = "123456"; // frontend simulation only
+const CONFIRM_RESEND_SECONDS = 60; // backend enforces a ~60s cooldown (FR-24)
 const MIN_INTERESTS = 3;
 
 const emptyDigits = (): string[] => Array.from({ length: OTP_LENGTH }, () => "");
@@ -85,7 +92,6 @@ function Stepper({ current }: { current: Step }) {
 
 export default function SignupPage() {
   const router = useRouter();
-  const { signup } = useAuth();
 
   const [step, setStep] = useState<Step>("details");
   const [details, setDetails] = useState<SignupValues | null>(null);
@@ -94,14 +100,21 @@ export default function SignupPage() {
   const [digits, setDigits] = useState<string[]>(emptyDigits());
   const [otpStatus, setOtpStatus] = useState<"idle" | "error" | "success">("idle");
   const [otpMessage, setOtpMessage] = useState("");
+  const [otpSending, setOtpSending] = useState(false);
   const [verifying, setVerifying] = useState(false);
-  const [attempts, setAttempts] = useState(0);
   const [secondsLeft, setSecondsLeft] = useState(RESEND_SECONDS);
   const [resendNotice, setResendNotice] = useState(false);
+  const [devOtp, setDevOtp] = useState<string | null>(null);
+  const [verifyToken, setVerifyToken] = useState<string | null>(null);
+  const [phoneRegistered, setPhoneRegistered] = useState(false);
 
-  // Interests state
+  // Interests + registration state
   const [interests, setInterests] = useState<string[]>([]);
   const [creating, setCreating] = useState(false);
+  const [registerError, setRegisterError] = useState("");
+  const [registered, setRegistered] = useState(false);
+  const [registerMessage, setRegisterMessage] = useState("");
+  const [confirmSeconds, setConfirmSeconds] = useState(CONFIRM_RESEND_SECONDS);
 
   const {
     register,
@@ -130,26 +143,63 @@ export default function SignupPage() {
     { label: "One number", met: /[0-9]/.test(password) },
   ];
 
-  // Resend countdown
+  // Resend countdown (OTP step)
   useEffect(() => {
     if (step !== "otp" || secondsLeft <= 0) return;
     const timer = setTimeout(() => setSecondsLeft((s) => s - 1), 1000);
     return () => clearTimeout(timer);
   }, [step, secondsLeft]);
 
+  // Confirm-email resend cooldown (FR-24: the backend enforces ~60s)
+  useEffect(() => {
+    if (step !== "done" || confirmSeconds <= 0) return;
+    const timer = setTimeout(() => setConfirmSeconds((s) => s - 1), 1000);
+    return () => clearTimeout(timer);
+  }, [step, confirmSeconds]);
+
   const maskedPhone = details
     ? `+91 ${details.phone.slice(0, 2)}••••••${details.phone.slice(-2)}`
     : "";
 
-  const onDetailsSubmit = (values: SignupValues) => {
-    setDetails(values);
-    setDigits(emptyDigits());
+  const requestOtp = async (phone: string) => {
+    setOtpSending(true);
     setOtpStatus("idle");
     setOtpMessage("");
-    setAttempts(0);
     setResendNotice(false);
-    setSecondsLeft(RESEND_SECONDS);
-    setStep("otp");
+    try {
+      const res = await sendOtp(phone);
+      setDevOtp(res.devOtp ?? null);
+      setDigits(emptyDigits());
+      setSecondsLeft(RESEND_SECONDS);
+      setPhoneRegistered(false);
+      return true;
+    } catch (error) {
+      const status = error instanceof Error && "status" in error
+        ? (error as { status: number }).status
+        : 0;
+      const message = error instanceof Error ? error.message : "";
+      if (status === 409) {
+        setPhoneRegistered(true);
+        setOtpStatus("error");
+        setOtpMessage("This phone number is already registered — try logging in.");
+      } else {
+        setOtpStatus("error");
+        setOtpMessage(message || "Could not send the code. Please try again.");
+      }
+      return false;
+    } finally {
+      setOtpSending(false);
+    }
+  };
+
+  const onDetailsSubmit = async (values: SignupValues) => {
+    setDetails(values);
+    // Stay on the details step when the OTP can't be sent (e.g. 409 already
+    // registered) so the error and the "Log in instead" link render together.
+    const sent = await requestOtp(values.phone);
+    if (sent) {
+      setStep("otp");
+    }
   };
 
   const handleDigitsChange = (next: string[]) => {
@@ -161,53 +211,88 @@ export default function SignupPage() {
   };
 
   const handleVerify = async () => {
+    if (!details) return;
     if (digits.some((d) => d === "")) {
       setOtpStatus("error");
       setOtpMessage(`Enter all ${OTP_LENGTH} digits of the code.`);
       return;
     }
     setVerifying(true);
-    await new Promise<void>((resolve) => setTimeout(resolve, 800));
-    setVerifying(false);
-
-    if (digits.join("") === DEMO_OTP) {
+    try {
+      const res = await verifyOtp(details.phone, digits.join(""));
+      setVerifyToken(res.verifyToken);
       setOtpStatus("success");
       setOtpMessage("Phone number verified!");
       setTimeout(() => setStep("interests"), 900);
-      return;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "";
+      if (message.toLowerCase().includes("too many attempts")) {
+        setOtpStatus("error");
+        setOtpMessage("Too many wrong attempts. Please request a new code.");
+      } else {
+        setOtpStatus("error");
+        setOtpMessage(message || "That code is incorrect. Please try again.");
+      }
+    } finally {
+      setVerifying(false);
     }
-
-    const nextAttempts = attempts + 1;
-    setAttempts(nextAttempts);
-    setOtpStatus("error");
-    setOtpMessage(
-      nextAttempts >= MAX_ATTEMPTS
-        ? "Too many wrong attempts. Please request a new code."
-        : `That code is incorrect. ${MAX_ATTEMPTS - nextAttempts} ${
-            MAX_ATTEMPTS - nextAttempts === 1 ? "attempt" : "attempts"
-          } left.`
-    );
   };
 
-  const handleResend = () => {
-    setDigits(emptyDigits());
-    setOtpStatus("idle");
-    setOtpMessage("");
-    setAttempts(0);
-    setSecondsLeft(RESEND_SECONDS);
+  const handleResend = async () => {
+    if (!details) return;
     setResendNotice(true);
+    await requestOtp(details.phone);
   };
 
   const finish = async (chosen: string[]) => {
-    if (!details) return;
+    if (!details || !verifyToken) return;
     setCreating(true);
-    await signup({
-      fullName: details.fullName,
-      email: details.email,
-      phone: details.phone,
-      interests: chosen,
-    });
-    router.push("/");
+    setRegisterError("");
+    try {
+      // Interests map to real product-category slugs (deduped) — FR-3.
+      const categorySlugs = Array.from(
+        new Set(
+          INTERESTS.filter((interest) => chosen.includes(interest.id)).flatMap(
+            (interest) => interest.categories
+          )
+        )
+      );
+      const res = await registerAccount({
+        fullName: details.fullName,
+        email: details.email,
+        password: details.password,
+        phone: details.phone,
+        verifyToken,
+        categorySlugs,
+      });
+      setRegisterMessage(res.message);
+      setRegistered(true);
+      setStep("done");
+    } catch (error) {
+      setRegisterError(
+        error instanceof Error ? error.message : "Could not create the account."
+      );
+    } finally {
+      setCreating(false);
+    }
+  };
+
+  const handleResendConfirmation = async () => {
+    if (!details) return;
+    setConfirmSeconds(CONFIRM_RESEND_SECONDS);
+    try {
+      await resendConfirmation(details.email);
+      setRegisterMessage(
+        `Confirmation email re-sent to ${details.email}. Check your inbox.`
+      );
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "";
+      setRegisterMessage(
+        message.includes("recently")
+          ? "The email was just sent — give it a minute, then check your inbox."
+          : message || "Could not re-send the email right now."
+      );
+    }
   };
 
   const titles: Record<Step, { title: string; subtitle: string }> = {
@@ -223,6 +308,12 @@ export default function SignupPage() {
       title: "What are you into?",
       subtitle:
         "Pick a few interests and we'll tune your feed. You can change them any time in your profile.",
+    },
+    done: {
+      title: "One last step: confirm your email",
+      subtitle: registered
+        ? registerMessage
+        : "We're creating your account…",
     },
   };
 
@@ -245,15 +336,24 @@ export default function SignupPage() {
           Go back and edit
         </button>
       </>
+    ) : step === "interests" ? (
+      <>
+        <button
+          type="button"
+          onClick={() => setStep("details")}
+          className="font-semibold text-lavender-700 hover:underline"
+        >
+          Go back and edit details
+        </button>
+        {" · "}
+        <Link href="/login" className="font-semibold text-lavender-700 hover:underline">
+          Already have an account? Log in
+        </Link>
+      </>
     ) : (
-      <button
-        type="button"
-        onClick={() => finish([])}
-        disabled={creating}
-        className="font-semibold text-lavender-700 hover:underline disabled:opacity-50"
-      >
-        Skip for now
-      </button>
+      <Link href="/login" className="font-semibold text-lavender-700 hover:underline">
+        Go to login
+      </Link>
     );
 
   return (
@@ -334,7 +434,7 @@ export default function SignupPage() {
                   rule.met ? "text-mint-600" : "text-ink-muted"
                 )}
               >
-                <Check size={14} strokeWidth={rule.met ? 3 : 1.5} />
+                <Check size={14} strokeWidth={3} />
                 {rule.label}
               </li>
             ))}
@@ -348,9 +448,23 @@ export default function SignupPage() {
             {...register("confirmPassword")}
           />
 
-          <Button type="submit" size="lg" fullWidth loading={isSubmitting}>
+          <Button type="submit" size="lg" fullWidth loading={isSubmitting || otpSending}>
             Continue
           </Button>
+
+          {otpStatus === "error" && otpMessage && !errors.phone && (
+            <div className="rounded-2xl bg-peach-100 px-4 py-3 text-sm text-danger" role="alert">
+              {otpMessage}
+              {phoneRegistered && (
+                <>
+                  {" "}
+                  <Link href="/login" className="font-semibold underline">
+                    Log in instead
+                  </Link>
+                </>
+              )}
+            </div>
+          )}
         </form>
       )}
 
@@ -387,7 +501,7 @@ export default function SignupPage() {
             fullWidth
             onClick={handleVerify}
             loading={verifying}
-            disabled={attempts >= MAX_ATTEMPTS || otpStatus === "success"}
+            disabled={otpStatus === "success"}
           >
             Verify &amp; continue
           </Button>
@@ -406,7 +520,8 @@ export default function SignupPage() {
                 <button
                   type="button"
                   onClick={handleResend}
-                  className="font-semibold text-lavender-700 hover:underline"
+                  disabled={otpSending}
+                  className="font-semibold text-lavender-700 hover:underline disabled:opacity-50"
                 >
                   Resend code
                 </button>
@@ -414,10 +529,12 @@ export default function SignupPage() {
             )}
           </div>
 
-          <p className="rounded-2xl bg-lavender-50 px-4 py-3 text-xs text-ink-soft">
-            Demo only: no SMS is sent. Enter the code{" "}
-            <strong className="tracking-widest">{DEMO_OTP}</strong> to continue.
-          </p>
+          {devOtp && (
+            <p className="rounded-2xl bg-lavender-50 px-4 py-3 text-xs text-ink-soft">
+              Demo only: no SMS is sent. Enter the code{" "}
+              <strong className="tracking-widest">{devOtp}</strong> to continue.
+            </p>
+          )}
         </div>
       )}
 
@@ -432,6 +549,12 @@ export default function SignupPage() {
               ` · pick at least ${MIN_INTERESTS} for the best feed`}
           </p>
 
+          {registerError && (
+            <p role="alert" className="rounded-2xl bg-peach-100 px-4 py-3 text-sm text-danger">
+              {registerError}
+            </p>
+          )}
+
           <Button
             size="lg"
             fullWidth
@@ -439,8 +562,49 @@ export default function SignupPage() {
             disabled={interests.length < MIN_INTERESTS}
             onClick={() => finish(interests)}
           >
-            Finish &amp; start shopping
+            Create account
           </Button>
+        </div>
+      )}
+
+      {/* ---------- Step 4: confirm email ---------- */}
+      {step === "done" && registered && (
+        <div className="space-y-6 text-center">
+          <div className="flex justify-center">
+            <span className="grid h-14 w-14 place-items-center rounded-full bg-mint-100 text-mint-600">
+              <MailCheck size={28} />
+            </span>
+          </div>
+
+          <p className="text-sm text-ink-soft">
+            We sent a confirmation link to{" "}
+            <strong className="text-ink">{details?.email}</strong>. Click it to
+            unlock your account — then log in.
+          </p>
+
+          {registerMessage && (
+            <p className="rounded-2xl bg-lavender-50 px-4 py-3 text-sm text-ink-soft">
+              {registerMessage}
+            </p>
+          )}
+
+          <div className="space-y-3">
+            <Link href="/login" className="block">
+              <Button size="lg" fullWidth>
+                Go to login
+              </Button>
+            </Link>
+            <button
+              type="button"
+              onClick={handleResendConfirmation}
+              disabled={confirmSeconds > 0}
+              className="text-sm font-semibold text-lavender-700 hover:underline disabled:opacity-50"
+            >
+              {confirmSeconds > 0
+                ? `Resend email available in ${formatTimer(confirmSeconds)}`
+                : "Didn't get it? Resend confirmation email"}
+            </button>
+          </div>
         </div>
       )}
     </AuthShell>
