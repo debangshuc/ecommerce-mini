@@ -292,12 +292,12 @@ export function ShopContent() {
       </header>
 
       {/* Category tiles = category filters */}
-      <div className="relative mt-8">
+      <div className="relative mt-6">
         <div
           role="group"
           aria-label="Filter by category"
           ref={categoryRowRef}
-          className="no-scrollbar -mx-4 flex snap-x gap-3 overflow-x-auto px-4 pb-2 sm:mx-0 sm:px-0"
+          className="no-scrollbar -mx-4 flex snap-x gap-3 overflow-x-auto px-4 py-2 sm:-mx-1 sm:px-1"
         >
           <CategoryCard
             category={ALL_TILE}
