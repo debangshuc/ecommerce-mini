@@ -4,12 +4,15 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Search, SearchX, SlidersHorizontal, Sparkles } from "lucide-react";
 import { categories, getCategoryName } from "@/data/categories";
-import { getInterestScore } from "@/data/interests";
 import { useAuth } from "@/context/AuthContext";
-import { getAllProducts } from "@/services/productService";
+import {
+  fetchProducts,
+  type ProductQuery,
+} from "@/services/productService";
+import { fetchFeedProducts } from "@/services/feedService";
 import { PLACEHOLDER_IMAGE } from "@/lib/constants";
 import { getUnitPrice } from "@/lib/utils";
-import type { Category, SortOption } from "@/types/product";
+import type { Category, Product, SortOption } from "@/types/product";
 import { Button } from "@/components/ui/Button";
 import { LoadingSpinner } from "@/components/ui/LoadingSpinner";
 import { CategoryCard } from "@/components/home/CategoryCard";
@@ -33,6 +36,11 @@ const RECOMMENDED_OPTION: { value: SortOption; label: string } = {
   label: "Recommended for you",
 };
 
+/** The backend caps limit at 100 (specs/03) — one page covers the catalog. */
+const PAGE_SIZE = 100;
+const FEED_LIMIT = 100;
+const SEARCH_DEBOUNCE_MS = 300;
+
 const ALL_TILE: Category = {
   id: "all",
   name: "All Products",
@@ -54,23 +62,26 @@ export function ShopContent() {
   const urlQuery = searchParams.get("q") ?? "";
   const urlCategory = resolveCategory(searchParams.get("category"));
 
-  const allProducts = useMemo(() => getAllProducts(), []);
-  const interests = useMemo(() => user?.interests ?? [], [user]);
-  const hasInterests = interests.length > 0;
-
   const [query, setQuery] = useState(urlQuery);
   const [category, setCategory] = useState(urlCategory);
   const [filters, setFilters] = useState<FilterState>(DEFAULT_FILTERS);
   const [sort, setSort] = useState<SortOption>("popularity");
   const [drawerOpen, setDrawerOpen] = useState(false);
-  const [ready, setReady] = useState(false);
   const sortTouched = useRef(false);
 
-  // Brief fake loading so the loading state is visible in demos.
+  const [catalog, setCatalog] = useState<Product[]>([]);
+  const [items, setItems] = useState<Product[]>([]);
+  const [total, setTotal] = useState(0);
+  const [loading, setLoading] = useState(true);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [reloadKey, setReloadKey] = useState(0);
+
+  // Server search follows the search box with a small debounce.
+  const [debouncedQuery, setDebouncedQuery] = useState(urlQuery);
   useEffect(() => {
-    const timer = setTimeout(() => setReady(true), 350);
+    const timer = setTimeout(() => setDebouncedQuery(query), SEARCH_DEBOUNCE_MS);
     return () => clearTimeout(timer);
-  }, []);
+  }, [query]);
 
   // Follow changes made from outside (navbar search, footer links, hero buttons).
   useEffect(() => {
@@ -78,30 +89,89 @@ export function ShopContent() {
     setCategory(urlCategory);
   }, [urlQuery, urlCategory]);
 
-  // Default to "Recommended" once we know the user has interests.
+  // Signed-in shoppers default to the personalized feed (FR-10).
   useEffect(() => {
-    if (hasInterests && !sortTouched.current) {
+    if (user && !sortTouched.current) {
       setSort("recommended");
     }
-    if (!hasInterests) {
+    if (!user) {
       setSort((prev) => (prev === "recommended" ? "popularity" : prev));
     }
-  }, [hasInterests]);
+  }, [user]);
 
-  const categoryCounts = useMemo(() => {
-    const counts: Record<string, number> = {};
-    for (const product of allProducts) {
-      counts[product.category] = (counts[product.category] ?? 0) + 1;
+  // Unfiltered counts for the category tiles (one cheap request).
+  useEffect(() => {
+    let cancelled = false;
+    fetchProducts({ limit: PAGE_SIZE })
+      .then(({ items: all }) => {
+        if (!cancelled) setCatalog(all);
+      })
+      .catch(() => {
+        // Tiles fall back to zero counts; the results fetch reports failures.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Results: the four sorts go to GET /products (server-side q, category,
+  // availability per specs/07 item 9); "recommended" uses the personalized
+  // feed endpoint. Refetched when the session resolves so verified students
+  // get discountedPrice.
+  useEffect(() => {
+    let cancelled = false;
+    async function run() {
+      setLoading(true);
+      try {
+        if (sort === "recommended") {
+          const feed = await fetchFeedProducts(FEED_LIMIT);
+          if (cancelled) return;
+          setItems(feed);
+          setTotal(feed.length);
+        } else {
+          const q: ProductQuery = { limit: PAGE_SIZE, sort };
+          if (debouncedQuery.trim()) q.q = debouncedQuery.trim();
+          if (category !== "all") q.category = category;
+          if (filters.inStockOnly) q.availability = "in-stock";
+          let { items: page, total: serverTotal } = await fetchProducts(q);
+          // Server q covers name+description only (FR-13). When it finds
+          // nothing, rescue tokens that only match brand/category-labels
+          // with one q-less fetch — the client post-filter narrows it.
+          if (!page.length && q.q) {
+            const wider = await fetchProducts({ ...q, q: undefined });
+            page = wider.items;
+            serverTotal = wider.total;
+          }
+          if (cancelled) return;
+          setItems(page);
+          setTotal(serverTotal);
+        }
+        setLoadFailed(false);
+      } catch {
+        if (!cancelled) {
+          setItems([]);
+          setTotal(0);
+          setLoadFailed(true);
+        }
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
     }
-    return counts;
-  }, [allProducts]);
+    run();
+    return () => {
+      cancelled = true;
+    };
+  }, [debouncedQuery, category, filters.inStockOnly, sort, user, reloadKey]);
 
+  // Post-filters for what the API can't express: min/max price and brand /
+  // category-label tokens (specs/07 item 9). On the feed path this also
+  // applies the search + category narrowing client-side.
   const visibleProducts = useMemo(() => {
-    const tokens = query.toLowerCase().split(/\s+/).filter(Boolean);
+    const tokens = debouncedQuery.toLowerCase().split(/\s+/).filter(Boolean);
     const min = filters.minPrice === "" ? null : Number(filters.minPrice);
     const max = filters.maxPrice === "" ? null : Number(filters.maxPrice);
 
-    const filtered = allProducts.filter((product) => {
+    return items.filter((product) => {
       const price = getUnitPrice(product, isStudent);
       if (category !== "all" && product.category !== category) return false;
       if (min !== null && !Number.isNaN(min) && price < min) return false;
@@ -120,29 +190,15 @@ export function ShopContent() {
       }
       return true;
     });
+  }, [items, debouncedQuery, category, filters, isStudent]);
 
-    const byPopularity = (a: (typeof filtered)[number], b: (typeof filtered)[number]) =>
-      (b.popularity ?? 0) - (a.popularity ?? 0);
-
-    return [...filtered].sort((a, b) => {
-      switch (sort) {
-        case "recommended":
-          return (
-            getInterestScore(b.category, interests) -
-              getInterestScore(a.category, interests) || byPopularity(a, b)
-          );
-        case "price-asc":
-          return getUnitPrice(a, isStudent) - getUnitPrice(b, isStudent);
-        case "price-desc":
-          return getUnitPrice(b, isStudent) - getUnitPrice(a, isStudent);
-        case "name-asc":
-          return a.name.localeCompare(b.name);
-        case "popularity":
-        default:
-          return byPopularity(a, b);
-      }
-    });
-  }, [allProducts, query, category, filters, sort, isStudent, interests]);
+  const categoryCounts = useMemo(() => {
+    const counts: Record<string, number> = {};
+    for (const product of catalog) {
+      counts[product.category] = (counts[product.category] ?? 0) + 1;
+    }
+    return counts;
+  }, [catalog]);
 
   const activeFilterCount =
     (filters.minPrice !== "" || filters.maxPrice !== "" ? 1 : 0) +
@@ -169,7 +225,7 @@ export function ShopContent() {
     router.replace("/", { scroll: false });
   };
 
-  const sortOptions = hasInterests
+  const sortOptions = user
     ? [RECOMMENDED_OPTION, ...SORT_OPTIONS]
     : SORT_OPTIONS;
 
@@ -198,7 +254,7 @@ export function ShopContent() {
       >
         <CategoryCard
           category={ALL_TILE}
-          productCount={allProducts.length}
+          productCount={catalog.length}
           active={category === "all"}
           onSelect={handleCategorySelect}
         />
@@ -262,7 +318,7 @@ export function ShopContent() {
         </aside>
 
         <div>
-          {!ready ? (
+          {loading ? (
             <div className="grid place-items-center py-24">
               <LoadingSpinner size="lg" label="Loading products" />
             </div>
@@ -271,14 +327,26 @@ export function ShopContent() {
               <span className="grid h-20 w-20 place-items-center rounded-full bg-lavender-100 text-lavender-600">
                 <SearchX size={36} strokeWidth={1.6} />
               </span>
-              <h3 className="mt-6 text-2xl font-bold">No products found</h3>
+              <h3 className="mt-6 text-2xl font-bold">
+                {loadFailed ? "Couldn't load products" : "No products found"}
+              </h3>
               <p className="mt-2 text-ink-soft">
-                We couldn&apos;t find anything matching your search and filters.
-                Try different keywords or clear the filters.
+                {loadFailed
+                  ? "The store is waking up or unreachable. Try again in a moment."
+                  : "We couldn't find anything matching your search and filters. Try different keywords or clear the filters."}
               </p>
-              <Button className="mt-6" onClick={handleClear}>
-                Clear Filters
-              </Button>
+              {loadFailed ? (
+                <Button
+                  className="mt-6"
+                  onClick={() => setReloadKey((key) => key + 1)}
+                >
+                  Try Again
+                </Button>
+              ) : (
+                <Button className="mt-6" onClick={handleClear}>
+                  Clear Filters
+                </Button>
+              )}
             </div>
           ) : (
             <>
@@ -286,7 +354,7 @@ export function ShopContent() {
                 <p className="text-sm text-ink-soft" aria-live="polite">
                   Showing{" "}
                   <strong className="text-ink">{visibleProducts.length}</strong>{" "}
-                  of {allProducts.length} products
+                  of {total} products
                   {category !== "all" && <> in {getCategoryName(category)}</>}
                 </p>
                 {sort === "recommended" && (

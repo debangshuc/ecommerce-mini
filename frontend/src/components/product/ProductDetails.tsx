@@ -51,10 +51,15 @@ export function ProductDetails({ product }: { product: Product }) {
     timerRef.current = setTimeout(() => setAdded(false), 2500);
   };
 
+  const productCode =
+    product.id.length > 4
+      ? `CC-${product.id.replace(/-/g, "").slice(0, 8).toUpperCase()}`
+      : `CC-${product.id.padStart(4, "0")}`;
+
   const info: { label: string; value: string }[] = [
     { label: "Brand", value: product.brand ?? "Generic" },
     { label: "Category", value: getCategoryName(product.category) },
-    { label: "Product code", value: `CC-${product.id.padStart(4, "0")}` },
+    { label: "Product code", value: productCode },
     {
       label: "Availability",
       value: outOfStock ? "Out of stock" : `${product.stock} units in stock`,

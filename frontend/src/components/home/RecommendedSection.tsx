@@ -5,17 +5,26 @@ import { Sparkles } from "lucide-react";
 import { INTERESTS, getRecommendedProducts } from "@/data/interests";
 import { useAuth } from "@/context/AuthContext";
 import { getAllProducts } from "@/services/productService";
+import type { Product } from "@/types/product";
 import { Button } from "@/components/ui/Button";
 import { SectionHeading } from "@/components/ui/SectionHeading";
 import { ProductCard } from "@/components/product/ProductCard";
 
-export function RecommendedSection() {
+interface RecommendedSectionProps {
+  /** Personalized feed from the API (app/page.tsx). Absent → mock fallback. */
+  products?: Product[];
+}
+
+export function RecommendedSection({ products }: RecommendedSectionProps) {
   const { user, isHydrated } = useAuth();
 
   const interests = useMemo(() => user?.interests ?? [], [user]);
   const recommended = useMemo(
-    () => getRecommendedProducts(getAllProducts(), interests, 4),
-    [interests]
+    () =>
+      products && products.length > 0
+        ? products.slice(0, 4)
+        : getRecommendedProducts(getAllProducts(), interests, 4),
+    [products, interests]
   );
 
   if (!isHydrated) return null;

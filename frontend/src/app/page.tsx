@@ -1,4 +1,6 @@
-import { Suspense } from "react";
+"use client";
+
+import { Suspense, useEffect, useState } from "react";
 import { BundleBanner } from "@/components/home/BundleBanner";
 import { FeaturedCollections } from "@/components/home/FeaturedCollections";
 import { FeaturedTabs } from "@/components/home/FeaturedTabs";
@@ -9,16 +11,42 @@ import { StudentPerkBanner } from "@/components/home/StudentPerkBanner";
 import { WhyShop } from "@/components/home/WhyShop";
 import { LoadingSpinner } from "@/components/ui/LoadingSpinner";
 import { ShopContent } from "@/components/product/ShopContent";
+import { useAuth } from "@/context/AuthContext";
 import { getAllProducts } from "@/services/productService";
+import { fetchFeedProducts } from "@/services/feedService";
+import type { Product } from "@/types/product";
 
 export default function HomePage() {
+  const { user } = useAuth();
+  // The static sections keep the mock catalog (specs/04 anti-regression);
+  // the personalized feed and the shop fetch from the API client-side.
   const products = getAllProducts();
+
+  const [feed, setFeed] = useState<Product[] | null>(null);
+
+  useEffect(() => {
+    if (!user) {
+      setFeed(null);
+      return;
+    }
+    let cancelled = false;
+    fetchFeedProducts()
+      .then((items) => {
+        if (!cancelled) setFeed(items);
+      })
+      .catch(() => {
+        if (!cancelled) setFeed(null); // mock fallback on failure
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [user]);
 
   return (
     <>
       <HeroSection />
       <StudentPerkBanner />
-      <RecommendedSection />
+      <RecommendedSection products={feed ?? undefined} />
       <FeaturedTabs products={products} />
       <BundleBanner />
 

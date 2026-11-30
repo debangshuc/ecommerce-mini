@@ -10,7 +10,6 @@ import {
   type ReactNode,
 } from "react";
 import { DATA_VERSION_KEY, STORAGE_KEYS } from "@/lib/constants";
-import { isCollegeEmail } from "@/lib/student";
 import {
   fetchCurrentUser,
   login as authServiceLogin,
@@ -28,7 +27,7 @@ type EditableProfile = Pick<User, "fullName" | "phone" | "college">;
 interface AuthContextValue {
   user: User | null;
   isHydrated: boolean;
-  /** true when logged in with a college email (.edu, .ac.in …) */
+  /** Server-verified student: allowlisted email + confirmed (FR-7). */
   isStudent: boolean;
   login: (email: string, password: string, remember: boolean) => Promise<AuthResult>;
   logout: () => void;
@@ -246,7 +245,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     );
   }, []);
 
-  const isStudent = isHydrated && user !== null && isCollegeEmail(user.email);
+  const isStudent =
+    isHydrated && user !== null && user.isStudentVerified === true;
 
   const value = useMemo<AuthContextValue>(
     () => ({
