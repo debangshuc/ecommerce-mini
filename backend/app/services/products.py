@@ -131,3 +131,129 @@ def record_product_view(product_id: str, user_id: str) -> None:
         ).execute()
     except Exception as exc:  # noqa: BLE001 - never break the detail page
         logger.warning("view recording failed: %s", exc)
+
+
+# --- Selling (T4, FR-14–FR-16) ----------------------------------------------
+
+BASE_POPULARITY = 5
+
+
+def validate_create(data) -> None:
+    """FR-14 limits on create: price > 0 and ≤ 100000 (at paisa precision —
+    a price that rounds to ₹0.00 in numeric(10,2) is invalid); stock 1–999;
+    name ≤ 120 chars; description ≤ 2000 chars."""
+    if not (0 < data.price <= 100000) or round(data.price, 2) <= 0:
+        raise ValueError("Price must be greater than 0 and at most ₹100000")
+    if not (1 <= data.stock <= 999):
+        raise ValueError("Stock must be between 1 and 999")
+    _validate_text(data.name, data.description)
+
+
+def validate_update(patch: dict) -> None:
+    """FR-14 limits on edit; stock may reach 0 (mark-sold / sold-out)."""
+    if "price" in patch and (not (0 < patch["price"] <= 100000) or round(patch["price"], 2) <= 0):
+        raise ValueError("Price must be greater than 0 and at most ₹100000")
+    if "stock" in patch and not (0 <= patch["stock"] <= 999):
+        raise ValueError("Stock must be between 0 and 999")
+    _validate_text(patch.get("name"), patch.get("description"))
+
+
+def _validate_text(name: str | None, description: str | None) -> None:
+    if name is not None:
+        if not name.strip():
+            raise ValueError("Name cannot be empty")
+        if len(name) > 120:
+            raise ValueError("Name must be at most 120 characters")
+    if description is not None and len(description) > 2000:
+        raise ValueError("Description must be at most 2000 characters")
+
+
+def _category_exists(category_slug: str) -> bool:
+    rows = (
+        get_service_client()
+        .table("categories")
+        .select("slug")
+        .eq("slug", category_slug)
+        .limit(1)
+        .execute()
+        .data
+    )
+    return bool(rows)
+
+
+def create_product(seller_id: str, data) -> dict:
+    """FR-14/FR-16: validated listing goes live immediately with a small
+    popularity base so it isn't invisible in the feed."""
+    validate_create(data)
+    if not _category_exists(data.category_slug):
+        raise ValueError(f"Unknown category: {data.category_slug}")
+    images = data.images or ([data.image] if data.image else [])
+    row = {
+        "seller_id": seller_id,
+        "name": data.name.strip(),
+        "description": data.description.strip(),
+        "price": data.price,
+        "category_slug": data.category_slug,
+        "image": data.image,
+        "images": images,
+        "stock": data.stock,
+        "brand": (data.brand or "").strip() or None,
+        "tags": data.tags or [],
+        "popularity": BASE_POPULARITY,
+    }
+    return get_service_client().table("products").insert(row).execute().data[0]
+
+
+def update_product(product: dict, patch: dict) -> dict:
+    """FR-15: apply a validated subset to the seller's own listing."""
+    updates = dict(patch)
+    if "name" in updates:
+        updates["name"] = updates["name"].strip()
+    if "description" in updates:
+        updates["description"] = updates["description"].strip()
+    if updates:
+        return (
+            get_service_client()
+            .table("products")
+            .update(updates)
+            .eq("id", product["id"])
+            .execute()
+            .data[0]
+        )
+    return product
+
+
+def delete_product(product_id: str) -> None:
+    """FR-15: hard delete — historical orders survive (order_items ON DELETE SET NULL)."""
+    get_service_client().table("products").delete().eq("id", product_id).execute()
+
+
+def my_listings(user_id: str, verified: bool) -> list[dict]:
+    """FR-15: the seller's own listings in any state + per-listing viewCount (Stretch)."""
+    rows = (
+        get_service_client()
+        .table("products")
+        .select("*")
+        .eq("seller_id", user_id)
+        .order("created_at", desc=True)
+        .execute()
+        .data
+    )
+    counts: dict[str, int] = {}
+    if rows:
+        views = (
+            get_service_client()
+            .table("product_views")
+            .select("product_id")
+            .in_("product_id", [r["id"] for r in rows])
+            .execute()
+            .data
+        )
+        for view in views:
+            counts[view["product_id"]] = counts.get(view["product_id"], 0) + 1
+    out = []
+    for row in rows:
+        item = serialize_product(row, verified)
+        item["viewCount"] = counts.get(row["id"], 0)
+        out.append(item)
+    return out

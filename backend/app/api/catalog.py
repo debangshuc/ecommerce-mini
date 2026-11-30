@@ -8,7 +8,7 @@ import uuid as _uuid
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
-from app.api.deps import get_optional_user
+from app.api.deps import get_optional_user, uuid_or_404
 from app.schemas.catalog import CategoryOut, ProductListResponse, ProductOut
 from app.services.products import (
     SORTS,
@@ -29,11 +29,7 @@ def _verified(current: dict | None) -> bool:
 
 
 def _uuid_or_404(product_id: str) -> str:
-    """Malformed ids are client errors, never 500s (specs/03 conventions)."""
-    try:
-        return str(_uuid.UUID(product_id))
-    except (ValueError, AttributeError, TypeError):
-        raise HTTPException(status_code=404, detail="Product not found")
+    return uuid_or_404(product_id)
 
 
 @router.get("/categories", response_model=list[CategoryOut])

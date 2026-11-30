@@ -3,10 +3,21 @@
 Token verification goes through supabase.auth.get_user(token) on a stateless
 anon client (works with legacy and asymmetric signing keys, specs/03)."""
 
+import uuid as _uuid
+
 from fastapi import Header, HTTPException
 
 from app.services.profile import get_profile
 from app.services.supabase import AuthApiError, create_anon_client
+
+
+def uuid_or_404(value: str) -> str:
+    """Normalize a path id to a uuid string; malformed ids are client errors
+    (404 "not found"), never 500s (specs/03 conventions)."""
+    try:
+        return str(_uuid.UUID(value))
+    except (ValueError, AttributeError, TypeError):
+        raise HTTPException(status_code=404, detail="Not found")
 
 
 def _bearer_token(authorization: str | None) -> str:
