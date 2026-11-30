@@ -9,8 +9,13 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { STORAGE_KEYS } from "@/lib/constants";
+import { DATA_VERSION_KEY, STORAGE_KEYS } from "@/lib/constants";
 import { isCollegeEmail } from "@/lib/student";
+import {
+  fetchCurrentUser,
+  login as authServiceLogin,
+  logout as authServiceLogout,
+} from "@/services/authService";
 import type { Address, User } from "@/types/user";
 
 interface AuthResult {
@@ -32,7 +37,7 @@ interface AuthContextValue {
   isHydrated: boolean;
   /** true when logged in with a college email (.edu, .ac.in …) */
   isStudent: boolean;
-  login: (email: string, remember: boolean) => Promise<AuthResult>;
+  login: (email: string, password: string, remember: boolean) => Promise<AuthResult>;
   signup: (details: SignupDetails) => Promise<AuthResult>;
   logout: () => void;
   updateProfile: (data: Partial<EditableProfile>) => void;
@@ -87,77 +92,69 @@ function readAccounts(): Record<string, User> {
   }
 }
 
-function nameFromEmail(email: string): string {
-  const local = email.split("@")[0] ?? "Student";
-  return (
-    local
-      .replace(/[._-]+/g, " ")
-      .replace(/\d+/g, "")
-      .trim()
-      .split(" ")
-      .filter(Boolean)
-      .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
-      .join(" ") || "Student"
-  );
-}
-
-function createDemoUser(email: string): User {
-  const fullName = nameFromEmail(email);
-  return {
-    id: `u-${Date.now()}`,
-    fullName,
-    email,
-    phone: "9876543210",
-    phoneVerified: true,
-    college: "Your College",
-    interests: [],
-    addresses: [
-      {
-        id: "addr-hostel",
-        label: "Hostel",
-        fullName,
-        phone: "9876543210",
-        line1: "Room 214, Sunrise Boys Hostel, MG Road",
-        city: "Pune",
-        state: "Maharashtra",
-        pincode: "411001",
-        isDefault: true,
-      },
-      {
-        id: "addr-home",
-        label: "Home",
-        fullName,
-        phone: "9876543210",
-        line1: "12, Lake View Apartments, Koramangala",
-        city: "Bengaluru",
-        state: "Karnataka",
-        pincode: "560034",
-      },
-    ],
-  };
-}
-
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [remember, setRemember] = useState(true);
   const [isHydrated, setIsHydrated] = useState(false);
 
   useEffect(() => {
-    try {
-      const local = window.localStorage.getItem(STORAGE_KEYS.user);
-      const session = window.sessionStorage.getItem(STORAGE_KEYS.user);
-      const raw = local ?? session;
-      if (raw) {
-        const parsed: unknown = JSON.parse(raw);
-        if (isUser(parsed)) {
-          setUser(normalizeUser(parsed));
-          setRemember(local !== null);
+    let cancelled = false;
+
+    async function hydrate() {
+      // One-time migration: mock-era local data holds IDs that don't exist in
+      // the backend (specs/04). Cleared exactly once, guarded by a version key.
+      try {
+        if (!window.localStorage.getItem(DATA_VERSION_KEY)) {
+          for (const key of Object.values(STORAGE_KEYS)) {
+            if (key === STORAGE_KEYS.session) continue; // never nuke a real session
+            window.localStorage.removeItem(key);
+            window.sessionStorage.removeItem(key);
+          }
+          window.localStorage.setItem(DATA_VERSION_KEY, "1");
         }
+      } catch {
+        // Ignore storage errors.
       }
-    } catch {
-      // Ignore corrupt or unavailable storage.
+
+      // Mock-era hydration (pre-F2 flows still read this).
+      try {
+        const local = window.localStorage.getItem(STORAGE_KEYS.user);
+        const session = window.sessionStorage.getItem(STORAGE_KEYS.user);
+        const raw = local ?? session;
+        if (raw) {
+          const parsed: unknown = JSON.parse(raw);
+          if (isUser(parsed)) {
+            setUser(normalizeUser(parsed));
+            setRemember(local !== null);
+          }
+        }
+      } catch {
+        // Ignore corrupt or unavailable storage.
+      }
+
+      // A real backend session always wins over the mock user. Transient
+      // failures (cold start, offline) keep the session and whatever state
+      // we have — only an auth failure signs the user out (authService).
+      try {
+        const me = await fetchCurrentUser();
+        if (!cancelled) {
+          if (me) {
+            setUser(normalizeUser(me));
+            setRemember(window.localStorage.getItem(STORAGE_KEYS.session) !== null);
+          }
+        }
+      } catch {
+        // Transient — keep the session for the next reload.
+      }
+      if (!cancelled) {
+        setIsHydrated(true);
+      }
     }
-    setIsHydrated(true);
+
+    hydrate();
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   // Keep the current session user saved.
@@ -190,14 +187,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }, [user, isHydrated]);
 
-  const login = useCallback(async (email: string, rememberMe: boolean) => {
-    await wait(700); // pretend to talk to a server
-    const key = email.trim().toLowerCase();
-    const existing = readAccounts()[key];
-    setRemember(rememberMe);
-    setUser(existing ?? createDemoUser(key));
-    return { ok: true };
-  }, []);
+  const login = useCallback(
+    async (email: string, password: string, rememberMe: boolean) => {
+      const result = await authServiceLogin(email, password, rememberMe);
+      if (!result.ok) {
+        return { ok: false as const, error: result.error };
+      }
+      setRemember(rememberMe);
+      setUser(normalizeUser(result.user));
+      return { ok: true as const };
+    },
+    [],
+  );
 
   const signup = useCallback(async (details: SignupDetails) => {
     await wait(900);
@@ -215,7 +216,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return { ok: true };
   }, []);
 
-  const logout = useCallback(() => setUser(null), []);
+  const logout = useCallback(() => {
+    void authServiceLogout(); // best-effort revocation + session clear
+    setUser(null);
+  }, []);
 
   const updateProfile = useCallback((data: Partial<EditableProfile>) => {
     setUser((prev) => (prev ? { ...prev, ...data } : prev));

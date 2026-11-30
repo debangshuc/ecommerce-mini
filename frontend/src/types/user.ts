@@ -19,4 +19,6 @@ export interface User {
   college?: string;
   interests: string[]; // ids from data/interests.ts
   addresses: Address[];
+  /** Set by the backend for allowlisted, confirmed student emails (FR-7). */
+  isStudentVerified?: boolean;
 }

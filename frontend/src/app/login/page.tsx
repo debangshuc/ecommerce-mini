@@ -36,7 +36,7 @@ export default function LoginPage() {
 
   const onSubmit = async (values: LoginValues) => {
     setFormError(null);
-    const result = await login(values.email, values.remember);
+    const result = await login(values.email, values.password, values.remember);
     if (!result.ok) {
       setFormError(result.error ?? "Could not log in. Please try again.");
       return;
@@ -104,8 +104,8 @@ export default function LoginPage() {
 
         {showForgotNotice && (
           <p className="rounded-2xl bg-sky-100 px-4 py-3 text-sm text-ink-soft">
-            Password reset isn&apos;t available in this demo. Any email with a
-            6+ character password will log you in.
+            Password reset isn&apos;t available in this demo — use one of the
+            demo accounts below.
           </p>
         )}
         {formError && (
@@ -120,9 +120,10 @@ export default function LoginPage() {
       </form>
 
       <p className="mt-6 rounded-2xl bg-lavender-50 px-4 py-3 text-xs text-ink-soft">
-        Demo login: use any valid email and any password with 6 or more
-        characters. Try <strong>riya@iitb.ac.in</strong> for student prices and{" "}
-        <strong>riya@gmail.com</strong> for regular prices.
+        Demo accounts: <strong>aarav.sharma@iitp.ac.in</strong> /{" "}
+        <strong>Password1</strong> for student prices,{" "}
+        <strong>priya.patel@gmail.com</strong> / <strong>Password1</strong> for
+        regular prices.
       </p>
     </AuthShell>
   );
