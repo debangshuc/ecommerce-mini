@@ -9,6 +9,9 @@ import { GraduationCap, Mail } from "lucide-react";
 import { useAuth } from "@/context/AuthContext";
 import { isCollegeEmail } from "@/lib/student";
 import { loginSchema, type LoginValues } from "@/lib/validation";
+import {
+  resendConfirmation,
+} from "@/services/authService";
 import { AuthShell } from "@/components/layout/AuthShell";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
@@ -19,6 +22,8 @@ export default function LoginPage() {
   const { login } = useAuth();
   const [formError, setFormError] = useState<string | null>(null);
   const [showForgotNotice, setShowForgotNotice] = useState(false);
+  const [resendState, setResendState] = useState<"idle" | "sending" | "sent">("idle");
+  const [unconfirmedEmail, setUnconfirmedEmail] = useState<string | null>(null);
 
   const {
     register,
@@ -36,12 +41,40 @@ export default function LoginPage() {
 
   const onSubmit = async (values: LoginValues) => {
     setFormError(null);
+    setUnconfirmedEmail(null);
     const result = await login(values.email, values.password, values.remember);
     if (!result.ok) {
       setFormError(result.error ?? "Could not log in. Please try again.");
+      // FR-4: an unconfirmed account can self-recover via a fresh confirmation
+      // email (specs/07 item 10) — the emailed link may have expired or been
+      // consumed by an inbox scanner.
+      if (
+        result.error &&
+        result.error.toLowerCase().includes("confirm your email")
+      ) {
+        setUnconfirmedEmail(values.email.trim().toLowerCase());
+      }
       return;
     }
     router.push("/");
+  };
+
+  const handleResendConfirmation = async () => {
+    if (!unconfirmedEmail) return;
+    setResendState("sending");
+    try {
+      await resendConfirmation(unconfirmedEmail);
+      setResendState("sent");
+      setFormError(null);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "";
+      setResendState("idle");
+      setFormError(
+        message.toLowerCase().includes("recently")
+          ? "The email was just sent — give it a minute, then check your inbox."
+          : message || "Could not re-send the email right now."
+      );
+    }
   };
 
   return (
@@ -112,6 +145,27 @@ export default function LoginPage() {
           <p role="alert" className="rounded-2xl bg-peach-100 px-4 py-3 text-sm text-danger">
             {formError}
           </p>
+        )}
+        {unconfirmedEmail && formError && (
+          <div className="space-y-2">
+            <Button
+              type="button"
+              variant="secondary"
+              fullWidth
+              loading={resendState === "sending"}
+              onClick={handleResendConfirmation}
+            >
+              {resendState === "sent"
+                ? "Confirmation email sent — check your inbox"
+                : "Resend confirmation email"}
+            </Button>
+            {resendState === "sent" && (
+              <p className="text-xs font-semibold text-mint-600">
+                Sent to {unconfirmedEmail}. The link works once — open it in
+                this browser.
+              </p>
+            )}
+          </div>
         )}
 
         <Button type="submit" size="lg" fullWidth loading={isSubmitting}>
