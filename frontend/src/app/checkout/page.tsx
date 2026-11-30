@@ -6,8 +6,6 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import {
   Banknote,
   CheckCircle2,
-  CreditCard,
-  Landmark,
   ShoppingBag,
   Smartphone,
   Truck,
@@ -15,10 +13,11 @@ import {
 } from "lucide-react";
 import { useAuth } from "@/context/AuthContext";
 import { useCart } from "@/context/CartContext";
+import { ApiError } from "@/services/api";
 import { INDIAN_STATES } from "@/lib/india";
 import { checkoutSchema, type CheckoutValues } from "@/lib/validation";
-import { formatPrice, getUnitPrice } from "@/lib/utils";
-import { generateOrderId, saveOrder } from "@/services/orderService";
+import { formatPrice } from "@/lib/utils";
+import { placeOrder } from "@/services/orderService";
 import type { Order } from "@/types/order";
 import { OrderSummary } from "@/components/cart/OrderSummary";
 import { Button } from "@/components/ui/Button";
@@ -33,11 +32,30 @@ const PAYMENT_OPTIONS: {
   hint: string;
   icon: LucideIcon;
 }[] = [
-  { value: "upi", label: "UPI", hint: "GPay, PhonePe, Paytm", icon: Smartphone },
-  { value: "card", label: "Credit / Debit Card", hint: "Visa, Mastercard, RuPay", icon: CreditCard },
-  { value: "netbanking", label: "Net Banking", hint: "All major banks", icon: Landmark },
-  { value: "cod", label: "Cash on Delivery", hint: "Pay when it arrives", icon: Banknote },
+  { value: "upi", label: "UPI on Delivery", hint: "Pay by any UPI app when it arrives", icon: Smartphone },
+  { value: "cod", label: "Cash on Delivery", hint: "Pay cash when it arrives", icon: Banknote },
 ];
+
+/** Friendly copy for the API's order errors (specs/03: 409 stock/price, 400 self-purchase).
+ *  Match by substring: the GoTrue/postgrest detail can wrap the code in a dict repr. */
+function orderErrorMessage(error: unknown): string {
+  if (error instanceof ApiError) {
+    if (error.status === 409 && error.message.includes("OUT_OF_STOCK")) {
+      return "One of the items in your cart just sold out — adjust the quantity and try again.";
+    }
+    if (error.status === 409 && error.message.includes("PRICE_CHANGED")) {
+      return "A price changed while you were checking out — review your cart and try again.";
+    }
+    if (error.status === 404) {
+      return "Some items in your cart are no longer available — remove them and try again.";
+    }
+    if (error.status === 401) {
+      return "Your session expired — log in again and place the order.";
+    }
+    return error.message;
+  }
+  return "Could not place the order. Please try again.";
+}
 
 export default function CheckoutPage() {
   const {
@@ -50,9 +68,10 @@ export default function CheckoutPage() {
     clearCart,
     isHydrated,
   } = useCart();
-  const { user, isStudent } = useAuth();
+  const { user, isHydrated: isAuthHydrated } = useAuth();
   const [placedOrder, setPlacedOrder] = useState<Order | null>(null);
   const [deliveryEstimate, setDeliveryEstimate] = useState("");
+  const [submitError, setSubmitError] = useState<string | null>(null);
   const prefilled = useRef(false);
 
   const {
@@ -94,45 +113,41 @@ export default function CheckoutPage() {
   }, [user, reset, getValues]);
 
   const onSubmit = async (values: CheckoutValues) => {
-    // Simulated processing: no real payment or backend call happens.
-    await new Promise<void>((resolve) => setTimeout(resolve, 1500));
+    setSubmitError(null);
+    try {
+      const order = await placeOrder({
+        items: items.map(({ product, quantity }) => ({
+          productId: product.id,
+          quantity,
+        })),
+        address: {
+          fullName: values.fullName,
+          phone: values.phone,
+          line1: values.address,
+          city: values.city,
+          state: values.state,
+          pincode: values.pincode,
+        },
+        paymentMethod:
+          values.payment === "upi" ? "UPI on Delivery" : "Cash on Delivery",
+      });
 
-    const paymentLabel =
-      PAYMENT_OPTIONS.find((o) => o.value === values.payment)?.label ??
-      "Cash on Delivery";
-
-    const order: Order = {
-      id: generateOrderId(),
-      date: new Date().toISOString(),
-      status: "Processing",
-      items: items.map(({ product, quantity }) => ({
-        productId: product.id,
-        name: product.name,
-        image: product.image,
-        price: getUnitPrice(product, isStudent),
-        quantity,
-      })),
-      subtotal,
-      deliveryCharge,
-      total,
-      paymentMethod: paymentLabel,
-      shippingAddress: `${values.address}, ${values.city}, ${values.state} – ${values.pincode}`,
-    };
-
-    saveOrder(order);
-    setDeliveryEstimate(
-      new Date(Date.now() + 3 * 24 * 60 * 60 * 1000).toLocaleDateString("en-IN", {
-        weekday: "long",
-        day: "numeric",
-        month: "long",
-      })
-    );
-    clearCart();
-    setPlacedOrder(order);
-    window.scrollTo({ top: 0, behavior: "smooth" });
+      setDeliveryEstimate(
+        new Date(Date.now() + 3 * 24 * 60 * 60 * 1000).toLocaleDateString("en-IN", {
+          weekday: "long",
+          day: "numeric",
+          month: "long",
+        })
+      );
+      clearCart();
+      setPlacedOrder(order);
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    } catch (error) {
+      setSubmitError(orderErrorMessage(error));
+    }
   };
 
-  if (!isHydrated) {
+  if (!isHydrated || !isAuthHydrated) {
     return (
       <div className="grid place-items-center py-32">
         <LoadingSpinner size="lg" />
@@ -188,6 +203,22 @@ export default function CheckoutPage() {
             </Button>
           </div>
         </div>
+      </div>
+    );
+  }
+
+  // Orders belong to the signed-in buyer (specs/03) — the API would 401.
+  // Checked after placedOrder so logging out on the receipt keeps it visible.
+  if (!user) {
+    return (
+      <div className="container-page py-12">
+        <EmptyState
+          icon={ShoppingBag}
+          title="Log in to check out"
+          description="Sign in so your order lands in your order history."
+          actionLabel="Log in"
+          actionHref="/login"
+        />
       </div>
     );
   }
@@ -345,6 +376,14 @@ export default function CheckoutPage() {
             total={total}
             itemCount={totalItems}
           >
+            {submitError && (
+              <p
+                role="alert"
+                className="rounded-xl bg-peach-100 px-3 py-2 text-sm font-medium text-peach-600"
+              >
+                {submitError}
+              </p>
+            )}
             <Button
               type="submit"
               form="checkout-form"

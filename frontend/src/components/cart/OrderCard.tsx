@@ -57,7 +57,7 @@ export function OrderCard({ order }: { order: Order }) {
           <div className="flex -space-x-3">
             {previewItems.map((item) => (
               <ProductImage
-                key={item.productId}
+                key={item.productId ?? item.name}
                 src={item.image}
                 alt={item.name}
                 sizes="56px"
@@ -90,7 +90,7 @@ export function OrderCard({ order }: { order: Order }) {
         <div className="space-y-6 border-t border-line p-5">
           <ul className="divide-y divide-line">
             {order.items.map((item) => (
-              <li key={item.productId} className="flex items-center gap-4 py-3">
+              <li key={item.productId ?? item.name} className="flex items-center gap-4 py-3">
                 <ProductImage
                   src={item.image}
                   alt={item.name}
@@ -123,9 +123,17 @@ export function OrderCard({ order }: { order: Order }) {
             </div>
             <dl className="space-y-2 text-sm">
               <div className="flex justify-between">
-                <dt className="text-ink-soft">Subtotal</dt>
+                <dt className="text-ink-soft">Subtotal (before discount)</dt>
                 <dd className="font-semibold">{formatPrice(order.subtotal)}</dd>
               </div>
+              {order.discountAmount ? (
+                <div className="flex justify-between">
+                  <dt className="text-ink-soft">Student discount</dt>
+                  <dd className="font-semibold text-mint-600">
+                    −{formatPrice(order.discountAmount)}
+                  </dd>
+                </div>
+              ) : null}
               <div className="flex justify-between">
                 <dt className="text-ink-soft">Delivery</dt>
                 <dd className="font-semibold">

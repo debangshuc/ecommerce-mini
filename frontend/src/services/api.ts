@@ -64,7 +64,9 @@ export function clearSession(): void {
   }
 }
 
-async function refreshSession(refreshToken: string): Promise<SessionTokens | null> {
+async function requestSessionRefresh(
+  refreshToken: string
+): Promise<SessionTokens | null> {
   try {
     const res = await fetch(`${API_BASE_URL}/auth/refresh`, {
       method: "POST",
@@ -89,6 +91,22 @@ async function refreshSession(refreshToken: string): Promise<SessionTokens | nul
   } catch {
     return null;
   }
+}
+
+let refreshInFlight: Promise<SessionTokens | null> | null = null;
+
+/**
+ * One shared refresh per burst: parallel 401s (cart + orders firing together)
+ * must not race two rotations — under one-time-use refresh tokens the loser
+ * would fail and clear a valid session.
+ */
+function refreshSession(refreshToken: string): Promise<SessionTokens | null> {
+  if (!refreshInFlight) {
+    refreshInFlight = requestSessionRefresh(refreshToken).finally(() => {
+      refreshInFlight = null;
+    });
+  }
+  return refreshInFlight;
 }
 
 /**

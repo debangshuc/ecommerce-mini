@@ -6,15 +6,16 @@ import type { CartItem as CartLine } from "@/types/cart";
 import { getCategoryName } from "@/data/categories";
 import { useCart } from "@/context/CartContext";
 import { usePricing } from "@/hooks/usePricing";
-import { formatPrice } from "@/lib/utils";
+import { formatPrice, getChargedUnitPrice, getDiscountPercent } from "@/lib/utils";
 import { QuantitySelector } from "@/components/ui/QuantitySelector";
 import { ProductImage } from "@/components/product/ProductImage";
 
 export function CartItem({ item }: { item: CartLine }) {
   const { updateQuantity, removeFromCart } = useCart();
-  const { getInfo } = usePricing();
+  const { isStudent } = usePricing();
   const { product, quantity } = item;
-  const info = getInfo(product);
+  const unit = getChargedUnitPrice(product, isStudent);
+  const percent = getDiscountPercent(product.price, unit);
 
   return (
     <li className="flex gap-4 py-5 sm:gap-6">
@@ -40,16 +41,16 @@ export function CartItem({ item }: { item: CartLine }) {
               {product.name}
             </Link>
             <p className="mt-1 text-sm text-ink-soft">
-              {formatPrice(info.current)}
-              {info.hasDiscount && (
+              {formatPrice(unit)}
+              {unit < product.price && (
                 <span className="ml-2 text-ink-muted line-through">
-                  {formatPrice(info.original)}
+                  {formatPrice(product.price)}
                 </span>
               )}{" "}
               each
-              {info.hasDiscount && (
+              {unit < product.price && (
                 <span className="ml-2 font-semibold text-mint-600">
-                  Student {info.percent}% off
+                  Student {percent}% off
                 </span>
               )}
             </p>
@@ -72,7 +73,7 @@ export function CartItem({ item }: { item: CartLine }) {
             max={product.stock}
             onChange={(value) => updateQuantity(product.id, value)}
           />
-          <p className="text-lg font-bold">{formatPrice(info.current * quantity)}</p>
+          <p className="text-lg font-bold">{formatPrice(unit * quantity)}</p>
         </div>
       </div>
     </li>

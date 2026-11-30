@@ -11,7 +11,7 @@ import {
 } from "react";
 import { useAuth } from "@/context/AuthContext";
 import { STORAGE_KEYS } from "@/lib/constants";
-import { calculateDelivery, getUnitPrice } from "@/lib/utils";
+import { calculateDelivery, getChargedUnitPrice } from "@/lib/utils";
 import type { CartItem } from "@/types/cart";
 import type { Product } from "@/types/product";
 
@@ -119,14 +119,18 @@ export function CartProvider({ children }: { children: ReactNode }) {
 
   const value = useMemo<CartContextValue>(() => {
     const totalItems = items.reduce((sum, item) => sum + item.quantity, 0);
+    // Server-truth pricing (specs/07 item 4): the API's discountedPrice when
+    // present, else the original price — so the delivery threshold (checked
+    // against the POST-DISCOUNT subtotal, FR-9) and totals match the order.
     const subtotal = items.reduce(
-      (sum, item) => sum + getUnitPrice(item.product, isStudent) * item.quantity,
+      (sum, item) =>
+        sum + getChargedUnitPrice(item.product, isStudent) * item.quantity,
       0
     );
     const savings = items.reduce(
       (sum, item) =>
         sum +
-        (item.product.price - getUnitPrice(item.product, isStudent)) *
+        (item.product.price - getChargedUnitPrice(item.product, isStudent)) *
           item.quantity,
       0
     );

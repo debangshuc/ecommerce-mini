@@ -60,7 +60,8 @@ export const checkoutSchema = z.object({
   city: z.string().trim().min(2, "Enter your city"),
   state: z.string().min(1, "Select your state"),
   pincode,
-  payment: z.enum(["upi", "card", "netbanking", "cod"]),
+  // Exactly the backend's payment methods (FR-17; specs/07 item 5).
+  payment: z.enum(["upi", "cod"]),
 });
 
 export const addressSchema = z.object({

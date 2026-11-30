@@ -35,6 +35,26 @@ export function getUnitPrice(product: Product, isStudent = false): number {
   return getPriceInfo(product, isStudent).current;
 }
 
+/**
+ * The unit price the backend will actually charge: its discountedPrice when
+ * present (FR-8), else the original price. Cart/checkout math uses this —
+ * never a client-side discount estimate (specs/07 item 4) — so displayed
+ * totals match the order response exactly.
+ */
+export function getChargedUnitPrice(
+  product: Product,
+  isStudent = false
+): number {
+  if (
+    isStudent &&
+    product.discountedPrice !== undefined &&
+    product.discountedPrice < product.price
+  ) {
+    return product.discountedPrice;
+  }
+  return product.price;
+}
+
 /** Delivery is free above the threshold; empty cart has no delivery fee. */
 export function calculateDelivery(subtotal: number): number {
   if (subtotal === 0) return 0;

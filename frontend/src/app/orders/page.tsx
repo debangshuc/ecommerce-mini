@@ -2,7 +2,8 @@
 
 import { useEffect, useState } from "react";
 import { PackageOpen } from "lucide-react";
-import { getOrders } from "@/services/orderService";
+import { useAuth } from "@/context/AuthContext";
+import { fetchOrders } from "@/services/orderService";
 import type { Order } from "@/types/order";
 import { OrderCard } from "@/components/cart/OrderCard";
 import { Button } from "@/components/ui/Button";
@@ -10,16 +11,74 @@ import { EmptyState } from "@/components/ui/EmptyState";
 import { LoadingSpinner } from "@/components/ui/LoadingSpinner";
 
 export default function OrdersPage() {
+  const { user, isHydrated } = useAuth();
   const [orders, setOrders] = useState<Order[] | null>(null);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [reloadKey, setReloadKey] = useState(0);
 
   useEffect(() => {
-    setOrders(getOrders());
-  }, []);
+    if (!isHydrated || !user) return;
+    let cancelled = false;
+    setOrders(null);
+    setLoadFailed(false);
+    fetchOrders()
+      .then((data) => {
+        if (!cancelled) setOrders(data);
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setOrders([]);
+          setLoadFailed(true);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [user, isHydrated, reloadKey]);
+
+  if (!isHydrated || (user && orders === null)) {
+    return (
+      <div className="grid place-items-center py-32">
+        <LoadingSpinner size="lg" label="Loading your orders" />
+      </div>
+    );
+  }
+
+  if (!user) {
+    return (
+      <div className="container-page py-12">
+        <EmptyState
+          icon={PackageOpen}
+          title="Log in to see your orders"
+          description="Your order history lives in your account."
+          actionLabel="Log in"
+          actionHref="/login"
+        />
+      </div>
+    );
+  }
 
   if (orders === null) {
     return (
       <div className="grid place-items-center py-32">
         <LoadingSpinner size="lg" label="Loading your orders" />
+      </div>
+    );
+  }
+
+  if (loadFailed) {
+    return (
+      <div className="container-page py-12">
+        <EmptyState
+          icon={PackageOpen}
+          title="Couldn't load your orders"
+          description="The store is waking up or unreachable. Try again in a moment."
+        />
+        <div className="mt-6 flex justify-center">
+          <Button onClick={() => setReloadKey((key) => key + 1)}>
+            Try Again
+          </Button>
+        </div>
       </div>
     );
   }

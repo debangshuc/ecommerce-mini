@@ -3,7 +3,7 @@
 import type { ReactNode } from "react";
 import type { CartItem as CartLine } from "@/types/cart";
 import { FREE_DELIVERY_THRESHOLD } from "@/lib/constants";
-import { formatPrice } from "@/lib/utils";
+import { formatPrice, getChargedUnitPrice } from "@/lib/utils";
 import { usePricing } from "@/hooks/usePricing";
 import { ProductImage } from "@/components/product/ProductImage";
 
@@ -26,7 +26,7 @@ export function OrderSummary({
   items,
   children,
 }: OrderSummaryProps) {
-  const { getUnit } = usePricing();
+  const { isStudent } = usePricing();
   const remaining = FREE_DELIVERY_THRESHOLD - subtotal;
   const progress = Math.min(100, (subtotal / FREE_DELIVERY_THRESHOLD) * 100);
 
@@ -49,7 +49,7 @@ export function OrderSummary({
                 <p className="text-xs text-ink-muted">Qty {quantity}</p>
               </div>
               <p className="text-sm font-semibold">
-                {formatPrice(getUnit(product) * quantity)}
+                {formatPrice(getChargedUnitPrice(product, isStudent) * quantity)}
               </p>
             </li>
           ))}
