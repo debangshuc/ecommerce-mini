@@ -8,6 +8,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.api.auth import router as auth_router
 from app.api.catalog import router as catalog_router
 from app.api.feed import router as feed_router
+from app.api.orders import router as orders_router
 from app.api.profile import router as profile_router
 from app.api.sell import router as sell_router
 from app.core.config import get_settings
@@ -36,6 +37,7 @@ app.add_middleware(
 app.include_router(auth_router, prefix="/api")
 app.include_router(catalog_router, prefix="/api")
 app.include_router(feed_router, prefix="/api")
+app.include_router(orders_router, prefix="/api")
 app.include_router(profile_router, prefix="/api")
 app.include_router(sell_router, prefix="/api")
 
