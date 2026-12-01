@@ -10,11 +10,19 @@ import {
   type ReactNode,
 } from "react";
 import { DATA_VERSION_KEY, STORAGE_KEYS } from "@/lib/constants";
+import { INTERESTS } from "@/data/interests";
 import {
   fetchCurrentUser,
   login as authServiceLogin,
   logout as authServiceLogout,
 } from "@/services/authService";
+import {
+  addAddress as apiAddAddress,
+  deleteAddress as apiDeleteAddress,
+  setDefaultAddress as apiSetDefaultAddress,
+  updateCategoryPicks,
+  updateProfile as apiUpdateProfile,
+} from "@/services/profileService";
 import type { Address, User } from "@/types/user";
 
 interface AuthResult {
@@ -31,11 +39,11 @@ interface AuthContextValue {
   isStudent: boolean;
   login: (email: string, password: string, remember: boolean) => Promise<AuthResult>;
   logout: () => void;
-  updateProfile: (data: Partial<EditableProfile>) => void;
-  updateInterests: (interests: string[]) => void;
-  addAddress: (address: Omit<Address, "id" | "isDefault">) => void;
-  removeAddress: (id: string) => void;
-  setDefaultAddress: (id: string) => void;
+  updateProfile: (data: Partial<EditableProfile>) => Promise<AuthResult>;
+  updateInterests: (interests: string[]) => Promise<AuthResult>;
+  addAddress: (address: Omit<Address, "id" | "isDefault">) => Promise<AuthResult>;
+  removeAddress: (id: string) => Promise<AuthResult>;
+  setDefaultAddress: (id: string) => Promise<AuthResult>;
 }
 
 const AuthContext = createContext<AuthContextValue | undefined>(undefined);
@@ -58,6 +66,16 @@ function normalizeUser(user: User): User {
     interests: Array.isArray(user.interests)
       ? user.interests.filter((i): i is string => typeof i === "string")
       : [],
+  };
+}
+
+function authError(error: unknown): AuthResult {
+  return {
+    ok: false,
+    error:
+      error instanceof Error && error.message
+        ? error.message
+        : "Something went wrong — try again.",
   };
 }
 
@@ -193,56 +211,120 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setUser(null);
   }, []);
 
-  const updateProfile = useCallback((data: Partial<EditableProfile>) => {
-    setUser((prev) => (prev ? { ...prev, ...data } : prev));
-  }, []);
+  const updateProfile = useCallback(
+    async (data: Partial<EditableProfile>) => {
+      try {
+        // FR-22: phone is immutable — the server ignores it; only the
+        // editable fields are sent (an empty college string clears it).
+        // Merge just those fields: a concurrent address mutation in flight
+        // must not be clobbered by the PATCH's addresses snapshot.
+        const server = await apiUpdateProfile({
+          fullName: data.fullName,
+          college: data.college,
+        });
+        setUser((prev) =>
+          prev
+            ? {
+                ...prev,
+                fullName: server.fullName,
+                college: server.college,
+                // Every real account's phone was OTP-verified at signup.
+                phoneVerified: true,
+              }
+            : prev
+        );
+        return { ok: true as const };
+      } catch (error) {
+        return authError(error);
+      }
+    },
+    [],
+  );
 
-  const updateInterests = useCallback((interests: string[]) => {
-    setUser((prev) => (prev ? { ...prev, interests } : prev));
+  const updateInterests = useCallback(async (interests: string[]) => {
+    try {
+      // Same mapping as signup (FR-3): interest ids → deduped category slugs.
+      const categorySlugs = Array.from(
+        new Set(
+          INTERESTS.filter((interest) => interests.includes(interest.id)).flatMap(
+            (interest) => interest.categories
+          )
+        )
+      );
+      await updateCategoryPicks(categorySlugs);
+      setUser((prev) => (prev ? { ...prev, interests } : prev));
+      return { ok: true as const };
+    } catch (error) {
+      return authError(error);
+    }
   }, []);
 
   const addAddress = useCallback(
-    (address: Omit<Address, "id" | "isDefault">) => {
-      setUser((prev) => {
-        if (!prev) return prev;
-        const newAddress: Address = {
-          ...address,
-          id: `addr-${Date.now()}`,
-          isDefault: prev.addresses.length === 0,
-        };
-        return { ...prev, addresses: [...prev.addresses, newAddress] };
-      });
+    async (address: Omit<Address, "id" | "isDefault">) => {
+      try {
+        // The first address becomes the default server-side (FR-22).
+        const saved = await apiAddAddress(address);
+        setUser((prev) => {
+          if (!prev) return prev;
+          const others = saved.isDefault
+            ? prev.addresses.map((a) => ({ ...a, isDefault: false }))
+            : prev.addresses;
+          return { ...prev, addresses: [...others, saved] };
+        });
+        return { ok: true as const };
+      } catch (error) {
+        return authError(error);
+      }
     },
-    []
+    [],
   );
 
-  const removeAddress = useCallback((id: string) => {
-    setUser((prev) => {
-      if (!prev) return prev;
-      const remaining = prev.addresses.filter((a) => a.id !== id);
-      const hasDefault = remaining.some((a) => a.isDefault);
-      return {
-        ...prev,
-        addresses: remaining.map((a, index) => ({
-          ...a,
-          isDefault: hasDefault ? a.isDefault : index === 0,
-        })),
-      };
-    });
+  const removeAddress = useCallback(async (id: string) => {
+    try {
+      await apiDeleteAddress(id);
+      // The server reassigns the default to the lexicographically-first
+      // remaining id (list_addresses orders by id) — mirror it exactly.
+      setUser((prev) => {
+        if (!prev) return prev;
+        const remaining = prev.addresses.filter((a) => a.id !== id);
+        if (remaining.length === 0 || remaining.some((a) => a.isDefault)) {
+          return { ...prev, addresses: remaining };
+        }
+        const nextDefault = remaining.reduce(
+          (min, a) => (a.id < min.id ? a : min),
+          remaining[0]
+        );
+        return {
+          ...prev,
+          addresses: remaining.map((a) => ({
+            ...a,
+            isDefault: a.id === nextDefault.id,
+          })),
+        };
+      });
+      return { ok: true as const };
+    } catch (error) {
+      return authError(error);
+    }
   }, []);
 
-  const setDefaultAddress = useCallback((id: string) => {
-    setUser((prev) =>
-      prev
-        ? {
-            ...prev,
-            addresses: prev.addresses.map((a) => ({
-              ...a,
-              isDefault: a.id === id,
-            })),
-          }
-        : prev
-    );
+  const setDefaultAddress = useCallback(async (id: string) => {
+    try {
+      const updated = await apiSetDefaultAddress(id);
+      setUser((prev) =>
+        prev
+          ? {
+              ...prev,
+              addresses: prev.addresses.map((a) =>
+                a.id === id ? updated : { ...a, isDefault: false }
+              ),
+            }
+          : prev
+      );
+      return { ok: true as const };
+    } catch (error) {
+      return authError(error);
+    }
   }, []);
 
   const isStudent =

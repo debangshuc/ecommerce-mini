@@ -306,6 +306,9 @@ def seed(sb) -> None:
             "images": [CATEGORY_IMAGE[slug]],
             "stock": stock,
             "popularity": popularity,
+            # Reset mark-sold too — a re-seed must restore the full demo
+            # baseline even after a seller marked a seeded item sold.
+            "is_sold": False,
         })
     upsert(sb, "products", product_rows, on_conflict="id")
 

@@ -36,10 +36,11 @@ import { Select } from "@/components/ui/Select";
 /* ---------- Edit profile form ---------- */
 function ProfileForm({ user, onDone }: { user: User; onDone: () => void }) {
   const { updateProfile } = useAuth();
+  const [submitError, setSubmitError] = useState<string | null>(null);
   const {
     register,
     handleSubmit,
-    formState: { errors },
+    formState: { errors, isSubmitting },
   } = useForm<ProfileValues>({
     resolver: zodResolver(profileSchema),
     defaultValues: {
@@ -49,8 +50,13 @@ function ProfileForm({ user, onDone }: { user: User; onDone: () => void }) {
     },
   });
 
-  const onSubmit = (values: ProfileValues) => {
-    updateProfile(values);
+  const onSubmit = async (values: ProfileValues) => {
+    setSubmitError(null);
+    const result = await updateProfile(values);
+    if (!result.ok) {
+      setSubmitError(result.error ?? "Could not save your details — try again.");
+      return;
+    }
     onDone();
   };
 
@@ -64,6 +70,9 @@ function ProfileForm({ user, onDone }: { user: User; onDone: () => void }) {
           maxLength={10}
           placeholder="9876543210"
           error={errors.phone?.message}
+          hint="Verified at signup — it can't be changed."
+          readOnly
+          className="cursor-not-allowed bg-lavender-50 text-ink-soft focus:border-line focus:outline-none focus:ring-0"
           {...register("phone")}
         />
         <div className="sm:col-span-2">
@@ -75,8 +84,18 @@ function ProfileForm({ user, onDone }: { user: User; onDone: () => void }) {
           />
         </div>
       </div>
+      {submitError && (
+        <p
+          role="alert"
+          className="rounded-xl bg-peach-100 px-3 py-2 text-sm font-medium text-peach-600"
+        >
+          {submitError}
+        </p>
+      )}
       <div className="flex gap-3">
-        <Button type="submit">Save changes</Button>
+        <Button type="submit" loading={isSubmitting}>
+          Save changes
+        </Button>
         <Button variant="ghost" onClick={onDone}>
           Cancel
         </Button>
@@ -88,10 +107,11 @@ function ProfileForm({ user, onDone }: { user: User; onDone: () => void }) {
 /* ---------- Add address form ---------- */
 function AddressForm({ user, onDone }: { user: User; onDone: () => void }) {
   const { addAddress } = useAuth();
+  const [submitError, setSubmitError] = useState<string | null>(null);
   const {
     register,
     handleSubmit,
-    formState: { errors },
+    formState: { errors, isSubmitting },
   } = useForm<AddressValues>({
     resolver: zodResolver(addressSchema),
     defaultValues: {
@@ -105,8 +125,13 @@ function AddressForm({ user, onDone }: { user: User; onDone: () => void }) {
     },
   });
 
-  const onSubmit = (values: AddressValues) => {
-    addAddress(values);
+  const onSubmit = async (values: AddressValues) => {
+    setSubmitError(null);
+    const result = await addAddress(values);
+    if (!result.ok) {
+      setSubmitError(result.error ?? "Could not save the address — try again.");
+      return;
+    }
     onDone();
   };
 
@@ -151,8 +176,18 @@ function AddressForm({ user, onDone }: { user: User; onDone: () => void }) {
           {...register("pincode")}
         />
       </div>
+      {submitError && (
+        <p
+          role="alert"
+          className="rounded-xl bg-peach-100 px-3 py-2 text-sm font-medium text-peach-600"
+        >
+          {submitError}
+        </p>
+      )}
       <div className="flex gap-3">
-        <Button type="submit">Save address</Button>
+        <Button type="submit" loading={isSubmitting}>
+          Save address
+        </Button>
         <Button variant="ghost" onClick={onDone}>
           Cancel
         </Button>
@@ -166,6 +201,8 @@ function InterestsSection({ user }: { user: User }) {
   const { updateInterests } = useAuth();
   const [draft, setDraft] = useState<string[]>(user.interests);
   const [saved, setSaved] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
 
   const changed =
     draft.length !== user.interests.length ||
@@ -174,10 +211,19 @@ function InterestsSection({ user }: { user: User }) {
   const handleChange = (next: string[]) => {
     setDraft(next);
     setSaved(false);
+    setSaveError(null);
   };
 
-  const handleSave = () => {
-    updateInterests(draft);
+  const handleSave = async () => {
+    if (saving) return;
+    setSaving(true);
+    setSaveError(null);
+    const result = await updateInterests(draft);
+    setSaving(false);
+    if (!result.ok) {
+      setSaveError(result.error ?? "Could not save your interests — try again.");
+      return;
+    }
     setSaved(true);
   };
 
@@ -188,7 +234,7 @@ function InterestsSection({ user }: { user: User }) {
     >
       <h2 className="font-sans text-lg font-bold">Your interests</h2>
       <p className="mt-1 text-sm text-ink-soft">
-        We use these to recommend products and Buy &amp; Sell listings for you.
+        We use these to recommend products for you.
       </p>
 
       <div className="mt-5">
@@ -200,13 +246,21 @@ function InterestsSection({ user }: { user: User }) {
       </div>
 
       <div className="mt-5 flex flex-wrap items-center gap-3">
-        <Button onClick={handleSave} disabled={!changed}>
+        <Button onClick={handleSave} disabled={!changed || draft.length === 0} loading={saving}>
           Save interests
         </Button>
-        <span className="text-sm text-ink-muted">{draft.length} selected</span>
+        <span className="text-sm text-ink-muted">
+          {draft.length} selected
+          {draft.length === 0 ? " — pick at least one" : ""}
+        </span>
         {saved && (
           <span role="status" className="text-sm font-semibold text-mint-600">
             Interests saved
+          </span>
+        )}
+        {saveError && (
+          <span role="alert" className="text-sm font-semibold text-peach-600">
+            {saveError}
           </span>
         )}
       </div>
@@ -261,11 +315,44 @@ export default function ProfilePage() {
     useAuth();
   const [editing, setEditing] = useState(false);
   const [addingAddress, setAddingAddress] = useState(false);
+  const [addressBusy, setAddressBusy] = useState(false);
+  const [addressError, setAddressError] = useState<string | null>(null);
   const [settings, setSettings] = useState({
     orderEmails: true,
     offers: false,
     sms: true,
   });
+
+  const handleSetDefault = async (id: string) => {
+    if (addressBusy) return;
+    setAddressBusy(true);
+    setAddressError(null);
+    const result = await setDefaultAddress(id);
+    setAddressBusy(false);
+    if (!result.ok) {
+      setAddressError(
+        result.error ?? "Could not update the address — try again."
+      );
+    }
+  };
+
+  const handleRemoveAddress = async (id: string) => {
+    if (addressBusy) return;
+    setAddressBusy(true);
+    setAddressError(null);
+    const result = await removeAddress(id);
+    setAddressBusy(false);
+    if (!result.ok) {
+      setAddressError(
+        result.error ?? "Could not remove the address — try again."
+      );
+    }
+  };
+
+  const handleAddressAdded = () => {
+    setAddingAddress(false);
+    setAddressError(null);
+  };
 
   if (!isHydrated) {
     return (
@@ -332,6 +419,9 @@ export default function ProfilePage() {
         <div className="flex gap-3">
           <Button href="/orders" variant="outline">
             My Orders
+          </Button>
+          <Button href="/marketplace" variant="outline">
+            My Listings
           </Button>
           <Button
             variant="secondary"
@@ -443,7 +533,16 @@ export default function ProfilePage() {
           </div>
 
           {addingAddress && (
-            <AddressForm user={user} onDone={() => setAddingAddress(false)} />
+            <AddressForm user={user} onDone={handleAddressAdded} />
+          )}
+
+          {addressError && (
+            <p
+              role="alert"
+              className="mt-5 rounded-xl bg-peach-100 px-3 py-2 text-sm font-medium text-peach-600"
+            >
+              {addressError}
+            </p>
           )}
 
           {user.addresses.length === 0 && !addingAddress ? (
@@ -488,7 +587,8 @@ export default function ProfilePage() {
                       <Button
                         size="sm"
                         variant="outline"
-                        onClick={() => setDefaultAddress(address.id)}
+                        disabled={addressBusy}
+                        onClick={() => handleSetDefault(address.id)}
                       >
                         Set as default
                       </Button>
@@ -496,7 +596,8 @@ export default function ProfilePage() {
                     <Button
                       size="sm"
                       variant="ghost"
-                      onClick={() => removeAddress(address.id)}
+                      disabled={addressBusy}
+                      onClick={() => handleRemoveAddress(address.id)}
                       leftIcon={<Trash2 size={14} />}
                     >
                       Remove

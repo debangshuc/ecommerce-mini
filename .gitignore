@@ -4,3 +4,6 @@ state.md
 
 # Session tooling data
 .commandcode/
+
+# Throwaway run logs
+*.log
