@@ -2,6 +2,7 @@
 
 import { ArrowRight, ShoppingBag, Trash2 } from "lucide-react";
 import { useCart } from "@/context/CartContext";
+import { useOwnListingIds } from "@/hooks/useOwnListingIds";
 import { Button } from "@/components/ui/Button";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { LoadingSpinner } from "@/components/ui/LoadingSpinner";
@@ -19,6 +20,7 @@ export default function CartPage() {
     isHydrated,
     clearCart,
   } = useCart();
+  const ownIds = useOwnListingIds();
 
   if (!isHydrated) {
     return (
@@ -64,7 +66,11 @@ export default function CartPage() {
       <div className="mt-8 grid gap-8 lg:grid-cols-[1fr_24rem]">
         <ul className="divide-y divide-line rounded-3xl border border-line bg-white px-5 shadow-soft sm:px-6">
           {items.map((item) => (
-            <CartItem key={item.product.id} item={item} />
+            <CartItem
+              key={item.product.id}
+              item={item}
+              isOwn={ownIds.has(item.product.id)}
+            />
           ))}
         </ul>
 

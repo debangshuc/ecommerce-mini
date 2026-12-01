@@ -10,7 +10,14 @@ import { formatPrice, getChargedUnitPrice, getDiscountPercent } from "@/lib/util
 import { QuantitySelector } from "@/components/ui/QuantitySelector";
 import { ProductImage } from "@/components/product/ProductImage";
 
-export function CartItem({ item }: { item: CartLine }) {
+export function CartItem({
+  item,
+  isOwn = false,
+}: {
+  item: CartLine;
+  /** The signed-in user sells this product — it can't be ordered (FR-25). */
+  isOwn?: boolean;
+}) {
   const { updateQuantity, removeFromCart } = useCart();
   const { isStudent } = usePricing();
   const { product, quantity } = item;
@@ -54,6 +61,11 @@ export function CartItem({ item }: { item: CartLine }) {
                 </span>
               )}
             </p>
+            {isOwn && (
+              <p className="mt-1.5 rounded-xl bg-peach-100 px-3 py-1.5 text-xs font-medium text-peach-600">
+                You sell this item — remove it from the cart to place an order.
+              </p>
+            )}
           </div>
           <button
             type="button"

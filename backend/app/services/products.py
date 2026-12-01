@@ -34,6 +34,7 @@ def serialize_product(row: dict, verified: bool) -> dict:
         "rating": float(row.get("rating") or 0),
         "reviewCount": row.get("review_count") or 0,
         "popularity": row.get("popularity") or 0,
+        "isSold": bool(row.get("is_sold")),
     }
     if row.get("brand"):
         out["brand"] = row["brand"]

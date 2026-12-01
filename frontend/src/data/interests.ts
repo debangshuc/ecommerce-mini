@@ -10,7 +10,6 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import type { Product } from "@/types/product";
-import type { ListingCategory } from "@/types/marketplace";
 
 export interface Interest {
   id: string;
@@ -19,7 +18,6 @@ export interface Interest {
   icon: LucideIcon;
   tone: string; // Tailwind classes for the icon bubble
   categories: string[]; // product category slugs
-  listingCategories: ListingCategory[]; // Buy & Sell categories
 }
 
 export const INTERESTS: Interest[] = [
@@ -30,7 +28,6 @@ export const INTERESTS: Interest[] = [
     icon: Cog,
     tone: "bg-sky-100 text-sky-500",
     categories: ["calculators", "geometry-boxes", "notebooks", "study-accessories"],
-    listingCategories: ["textbooks", "drafters", "calculators", "lab-equipment"],
   },
   {
     id: "art-painting",
@@ -39,7 +36,6 @@ export const INTERESTS: Interest[] = [
     icon: Palette,
     tone: "bg-peach-100 text-peach-600",
     categories: ["art-craft", "markers-highlighters"],
-    listingCategories: ["art-supplies"],
   },
   {
     id: "architecture",
@@ -48,7 +44,6 @@ export const INTERESTS: Interest[] = [
     icon: Building2,
     tone: "bg-lavender-100 text-lavender-700",
     categories: ["geometry-boxes", "art-craft", "pens-pencils", "desk-organisers"],
-    listingCategories: ["drafters", "art-supplies"],
   },
   {
     id: "medical-science",
@@ -57,7 +52,6 @@ export const INTERESTS: Interest[] = [
     icon: Stethoscope,
     tone: "bg-mint-100 text-mint-600",
     categories: ["markers-highlighters", "sticky-notes", "notebooks", "study-accessories"],
-    listingCategories: ["textbooks", "lab-equipment"],
   },
   {
     id: "stationery",
@@ -66,7 +60,6 @@ export const INTERESTS: Interest[] = [
     icon: PenTool,
     tone: "bg-lavender-100 text-lavender-700",
     categories: ["pens-pencils", "notebooks", "sticky-notes", "files-folders", "desk-organisers"],
-    listingCategories: ["stationery"],
   },
   {
     id: "books",
@@ -75,7 +68,6 @@ export const INTERESTS: Interest[] = [
     icon: BookOpen,
     tone: "bg-peach-100 text-peach-600",
     categories: ["study-accessories", "sticky-notes", "notebooks"],
-    listingCategories: ["textbooks"],
   },
   {
     id: "competitive-exams",
@@ -84,7 +76,6 @@ export const INTERESTS: Interest[] = [
     icon: Target,
     tone: "bg-sky-100 text-sky-500",
     categories: ["exam-essentials", "study-accessories", "calculators", "notebooks", "student-kits"],
-    listingCategories: ["textbooks", "calculators", "stationery"],
   },
   {
     id: "maths",
@@ -93,7 +84,6 @@ export const INTERESTS: Interest[] = [
     icon: Calculator,
     tone: "bg-mint-100 text-mint-600",
     categories: ["calculators", "geometry-boxes", "exam-essentials"],
-    listingCategories: ["calculators", "textbooks"],
   },
 ];
 
@@ -102,18 +92,6 @@ export function getInterestScore(category: string, interestIds: string[]): numbe
   return INTERESTS.filter(
     (interest) =>
       interestIds.includes(interest.id) && interest.categories.includes(category)
-  ).length;
-}
-
-/** How many of the selected interests include this Buy & Sell category. */
-export function getListingInterestScore(
-  category: ListingCategory,
-  interestIds: string[]
-): number {
-  return INTERESTS.filter(
-    (interest) =>
-      interestIds.includes(interest.id) &&
-      interest.listingCategories.includes(category)
   ).length;
 }
 

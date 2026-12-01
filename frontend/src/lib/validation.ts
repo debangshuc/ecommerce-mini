@@ -1,8 +1,5 @@
 import { z } from "zod";
-import {
-  LISTING_CATEGORY_SLUGS,
-  LISTING_CONDITIONS,
-} from "@/types/marketplace";
+import { categories } from "@/data/categories";
 
 const phone = z
   .string()
@@ -80,29 +77,55 @@ export const profileSchema = z.object({
   college: z.string().trim().max(80, "College name is too long"),
 });
 
-export const listingSchema = z.object({
-  title: z
-    .string()
-    .trim()
-    .min(3, "Give your listing a clear title")
-    .max(80, "Title is too long"),
-  description: z
-    .string()
-    .trim()
-    .min(10, "Describe the item in at least 10 characters")
-    .max(500, "Description is too long"),
-  price: z
-    .string()
-    .trim()
-    .regex(/^\d{1,6}$/, "Enter a whole-number price in ₹")
-    .refine((value) => Number(value) > 0, "Price must be more than ₹0"),
-  category: z.enum(LISTING_CATEGORY_SLUGS),
-  condition: z.enum(LISTING_CONDITIONS),
-});
+/** FR-14 limits. Create requires stock ≥ 1; edits may drop it to 0
+ *  (mark-sold / sold-out). Whole-rupee prices, ≤ ₹100000. */
+export function sellSchema(mode: "create" | "edit") {
+  return z.object({
+    name: z
+      .string()
+      .trim()
+      .min(3, "Give your listing a clear name")
+      .max(120, "Name must be at most 120 characters"),
+    description: z
+      .string()
+      .trim()
+      .min(10, "Describe the item in at least 10 characters")
+      .max(2000, "Description must be at most 2000 characters"),
+    price: z
+      .string()
+      .trim()
+      .regex(/^\d{1,6}$/, "Enter a whole-number price in ₹")
+      .refine((value) => Number(value) > 0, "Price must be more than ₹0")
+      .refine(
+        (value) => Number(value) <= 100000,
+        "Price must be at most ₹100000"
+      ),
+    stock: z
+      .string()
+      .trim()
+      .regex(/^\d{1,3}$/, "Enter the stock count")
+      .refine(
+        (value) => Number(value) >= (mode === "create" ? 1 : 0),
+        mode === "create"
+          ? "List at least 1 unit"
+          : "Stock cannot be negative"
+      )
+      .refine(
+        (value) => Number(value) <= 999,
+        "Stock must be at most 999"
+      ),
+    categorySlug: z
+      .string()
+      .refine(
+        (slug) => categories.some((category) => category.slug === slug),
+        "Choose a category"
+      ),
+  });
+}
 
 export type LoginValues = z.infer<typeof loginSchema>;
 export type SignupValues = z.infer<typeof signupSchema>;
 export type CheckoutValues = z.infer<typeof checkoutSchema>;
 export type AddressValues = z.infer<typeof addressSchema>;
 export type ProfileValues = z.infer<typeof profileSchema>;
-export type ListingValues = z.infer<typeof listingSchema>;
+export type SellValues = z.infer<ReturnType<typeof sellSchema>>;

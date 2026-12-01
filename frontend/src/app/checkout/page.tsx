@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { useAuth } from "@/context/AuthContext";
 import { useCart } from "@/context/CartContext";
+import { useOwnListingIds } from "@/hooks/useOwnListingIds";
 import { ApiError } from "@/services/api";
 import { INDIAN_STATES } from "@/lib/india";
 import { checkoutSchema, type CheckoutValues } from "@/lib/validation";
@@ -69,6 +70,10 @@ export default function CheckoutPage() {
     isHydrated,
   } = useCart();
   const { user, isHydrated: isAuthHydrated } = useAuth();
+  const ownIds = useOwnListingIds();
+  // FR-25: an order containing the buyer's own listing is rejected — block
+  // it up front (the payloads carry no seller id, so resolve via /my/listings).
+  const hasOwnItems = items.some((item) => ownIds.has(item.product.id));
   const [placedOrder, setPlacedOrder] = useState<Order | null>(null);
   const [deliveryEstimate, setDeliveryEstimate] = useState("");
   const [submitError, setSubmitError] = useState<string | null>(null);
@@ -376,6 +381,15 @@ export default function CheckoutPage() {
             total={total}
             itemCount={totalItems}
           >
+            {hasOwnItems && (
+              <p
+                role="alert"
+                className="rounded-xl bg-peach-100 px-3 py-2 text-sm font-medium text-peach-600"
+              >
+                Your cart contains items you&apos;re selling — remove them to
+                place the order.
+              </p>
+            )}
             {submitError && (
               <p
                 role="alert"
@@ -389,6 +403,7 @@ export default function CheckoutPage() {
               form="checkout-form"
               size="lg"
               fullWidth
+              disabled={hasOwnItems}
               loading={isSubmitting}
             >
               {isSubmitting ? "Placing order…" : `Place Order · ${formatPrice(total)}`}

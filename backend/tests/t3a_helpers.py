@@ -57,10 +57,11 @@ def bearer(token: str) -> dict[str, str]:
 CATEGORY_KEYS = {"id", "name", "slug", "description", "image", "accent"}
 
 # frontend `Product` shape (specs/03 — frontend types are the contract);
-# discountedPrice is the optional verified-student-only addition (FR-8).
+# discountedPrice is the optional verified-student-only addition (FR-8);
+# isSold is the additive mark-sold field (specs/03 amendment, 2026-11-30).
 PRODUCT_KEYS = {
     "id", "name", "description", "price", "category", "image", "images",
-    "stock", "rating", "reviewCount", "popularity", "brand", "tags",
+    "stock", "rating", "reviewCount", "popularity", "brand", "tags", "isSold",
 }
 SNAKE_CASE_FORBIDDEN = {
     "discounted_price", "review_count", "category_slug", "is_sold",

@@ -1,73 +1,162 @@
 "use client";
 
-import { useMemo, useState } from "react";
-import { Plus, Search, SearchX, Sparkles, UserRound } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Plus, Search, SearchX, UserRound } from "lucide-react";
 import { useAuth } from "@/context/AuthContext";
-import { useMarketplace } from "@/context/MarketplaceContext";
-import { getListingInterestScore } from "@/data/interests";
-import { LISTING_CATEGORIES, getListingCategoryLabel } from "@/data/listings";
+import { categories } from "@/data/categories";
 import { cn } from "@/lib/utils";
+import { ApiError } from "@/services/api";
 import {
-  LISTING_CONDITIONS,
-  type Listing,
-  type ListingCategory,
-  type ListingCondition,
-} from "@/types/marketplace";
+  deleteListing,
+  fetchMyListings,
+  fetchProducts,
+  updateListing,
+  type ProductQuery,
+} from "@/services/productService";
+import type { Product, SortOption } from "@/types/product";
 import { Button } from "@/components/ui/Button";
 import { LoadingSpinner } from "@/components/ui/LoadingSpinner";
 import { Modal } from "@/components/ui/Modal";
-import { ContactSellerModal } from "@/components/marketplace/ContactSellerModal";
 import { ListingCard } from "@/components/marketplace/ListingCard";
 import { ListingForm } from "@/components/marketplace/ListingForm";
 
-type SortKey = "newest" | "price-asc" | "price-desc";
+type SortKey = Extract<
+  SortOption,
+  "popularity" | "price-asc" | "price-desc" | "name-asc"
+>;
 
 const SORT_OPTIONS: { value: SortKey; label: string }[] = [
-  { value: "newest", label: "Newest first" },
+  { value: "popularity", label: "Popularity" },
   { value: "price-asc", label: "Price: Low to High" },
   { value: "price-desc", label: "Price: High to Low" },
+  { value: "name-asc", label: "Name: A to Z" },
 ];
 
+/** The backend caps limit at 100 — one page covers the demo catalog. */
+const PAGE_SIZE = 100;
+const SEARCH_DEBOUNCE_MS = 300;
+
 export default function MarketplacePage() {
-  const { user } = useAuth();
-  const { listings, isHydrated, deleteListing, toggleSold } = useMarketplace();
+  const { user, isHydrated } = useAuth();
+
+  const [items, setItems] = useState<Product[]>([]);
+  const [mine, setMine] = useState<Product[]>([]);
+  const [mineLoading, setMineLoading] = useState(false);
+  const [mineFailed, setMineFailed] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [reloadKey, setReloadKey] = useState(0);
 
   const [query, setQuery] = useState("");
-  const [category, setCategory] = useState<ListingCategory | "all">("all");
-  const [condition, setCondition] = useState<ListingCondition | "all">("all");
+  const [debouncedQuery, setDebouncedQuery] = useState("");
+  const [category, setCategory] = useState<string>("all");
   const [maxPrice, setMaxPrice] = useState("");
-  const [sort, setSort] = useState<SortKey>("newest");
-  const [forMe, setForMe] = useState(false);
+  const [sort, setSort] = useState<SortKey>("popularity");
   const [onlyMine, setOnlyMine] = useState(false);
 
   const [showForm, setShowForm] = useState(false);
-  const [contactListing, setContactListing] = useState<Listing | null>(null);
-  const [notice, setNotice] = useState("");
+  const [editing, setEditing] = useState<Product | null>(null);
+  const [notice, setNotice] = useState<{
+    text: string;
+    tone: "success" | "error";
+  } | null>(null);
+  const [busyId, setBusyId] = useState<string | null>(null);
 
-  const interests = useMemo(() => user?.interests ?? [], [user]);
-  const hasInterests = interests.length > 0;
+  // Server search follows the search box with a small debounce.
+  useEffect(() => {
+    const timer = setTimeout(() => setDebouncedQuery(query), SEARCH_DEBOUNCE_MS);
+    return () => clearTimeout(timer);
+  }, [query]);
+
+  // Grid: GET /products (server q/category/sort; sold/zero-stock excluded).
+  useEffect(() => {
+    let cancelled = false;
+    async function run() {
+      setLoading(true);
+      try {
+        const q: ProductQuery = { limit: PAGE_SIZE, sort };
+        if (debouncedQuery.trim()) q.q = debouncedQuery.trim();
+        if (category !== "all") q.category = category;
+        let { items: page } = await fetchProducts(q);
+        // Server q covers name+description only (FR-13). When it finds
+        // nothing, rescue tokens that only match brand/category labels
+        // with one q-less fetch — the client post-filter narrows it.
+        if (!page.length && q.q) {
+          const wider = await fetchProducts({ ...q, q: undefined });
+          page = wider.items;
+        }
+        if (cancelled) return;
+        setItems(page);
+        setLoadFailed(false);
+      } catch {
+        if (!cancelled) {
+          setItems([]);
+          setLoadFailed(true);
+        }
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    }
+    run();
+    return () => {
+      cancelled = true;
+    };
+  }, [debouncedQuery, category, sort, reloadKey]);
+
+  // Own listings in any state (FR-15) — identifies the owner's cards and
+  // powers the "My listings" view.
+  useEffect(() => {
+    if (!isHydrated || !user) {
+      setMine([]);
+      setMineLoading(false);
+      setMineFailed(false);
+      setOnlyMine(false);
+      return;
+    }
+    let cancelled = false;
+    setMineLoading(true);
+    fetchMyListings()
+      .then((rows) => {
+        if (!cancelled) {
+          setMine(rows);
+          setMineFailed(false);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setMine([]);
+          setMineFailed(true);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setMineLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [user, isHydrated, reloadKey]);
+
+  const source = onlyMine ? mine : items;
 
   const visible = useMemo(() => {
-    const tokens = query.toLowerCase().split(/\s+/).filter(Boolean);
+    // Same tokenizer as the backend (products._search_tokens): % and , are
+    // stripped from each token so a server match can't be hidden client-side.
+    const tokens = debouncedQuery
+      .toLowerCase()
+      .split(/\s+/)
+      .map((token) => token.replace(/%|,/g, "").trim())
+      .filter(Boolean);
     const max = maxPrice === "" ? null : Number(maxPrice);
 
-    const filtered = listings.filter((listing) => {
-      const mine = user !== null && listing.sellerId === user.id;
-      if (onlyMine && !mine) return false;
-      if (!onlyMine && listing.sold) return false; // sold items only show under "My listings"
-      if (category !== "all" && listing.category !== category) return false;
-      if (condition !== "all" && listing.condition !== condition) return false;
-      if (max !== null && !Number.isNaN(max) && listing.price > max) return false;
-      if (forMe && getListingInterestScore(listing.category, interests) === 0) {
-        return false;
-      }
+    const filtered = source.filter((product) => {
+      if (category !== "all" && product.category !== category) return false;
+      if (max !== null && !Number.isNaN(max) && product.price > max) return false;
       if (tokens.length > 0) {
         const haystack = [
-          listing.title,
-          listing.description,
-          getListingCategoryLabel(listing.category),
-          listing.college,
-          listing.city,
+          product.name,
+          product.description,
+          product.brand ?? "",
+          product.category.replace(/-/g, " "),
         ]
           .join(" ")
           .toLowerCase();
@@ -76,26 +165,84 @@ export default function MarketplacePage() {
       return true;
     });
 
+    // My Listings keeps the server's newest-first order — the seller just
+    // created or edited items, and a popularity sort would bury fresh ones.
+    if (onlyMine) return filtered;
+
+    const byPopularity = (a: Product, b: Product) =>
+      (b.popularity ?? 0) - (a.popularity ?? 0);
     return [...filtered].sort((a, b) => {
-      if (sort === "price-asc") return a.price - b.price;
-      if (sort === "price-desc") return b.price - a.price;
-      return new Date(b.postedAt).getTime() - new Date(a.postedAt).getTime();
+      switch (sort) {
+        case "price-asc":
+          return a.price - b.price;
+        case "price-desc":
+          return b.price - a.price;
+        case "name-asc":
+          return a.name.localeCompare(b.name);
+        default:
+          return byPopularity(a, b);
+      }
     });
-  }, [listings, user, query, category, condition, maxPrice, sort, forMe, onlyMine, interests]);
+  }, [source, debouncedQuery, category, maxPrice, sort, onlyMine]);
+
+  const mineIds = useMemo(() => new Set(mine.map((p) => p.id)), [mine]);
+
+  const refresh = useCallback(() => setReloadKey((key) => key + 1), []);
+
+  const handleToggleSold = async (product: Product) => {
+    setBusyId(product.id);
+    try {
+      await updateListing(product.id, { isSold: !(product.isSold === true) });
+      setNotice({
+        text: product.isSold
+          ? `"${product.name}" is available again.`
+          : `"${product.name}" marked as sold.`,
+        tone: "success",
+      });
+      refresh();
+    } catch (error) {
+      setNotice({
+        text:
+          error instanceof ApiError
+            ? error.message
+            : "Could not update the listing — try again.",
+        tone: "error",
+      });
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleDelete = async (product: Product) => {
+    setBusyId(product.id);
+    try {
+      await deleteListing(product.id);
+      setNotice({ text: `"${product.name}" was deleted.`, tone: "success" });
+      refresh();
+    } catch (error) {
+      setNotice({
+        text:
+          error instanceof ApiError
+            ? error.message
+            : "Could not delete the listing — try again.",
+        tone: "error",
+      });
+    } finally {
+      setBusyId(null);
+    }
+  };
 
   const clearFilters = () => {
     setQuery("");
     setCategory("all");
-    setCondition("all");
     setMaxPrice("");
-    setForMe(false);
+    setSort("popularity");
     setOnlyMine(false);
   };
 
-  const handleCreated = (listing: Listing) => {
+  const closeForm = () => {
     setShowForm(false);
-    clearFilters();
-    setNotice(`"${listing.title}" is now live in Buy & Sell.`);
+    setEditing(null);
   };
 
   if (!isHydrated) {
@@ -108,7 +255,7 @@ export default function MarketplacePage() {
 
   const toggleClass = (active: boolean) =>
     cn(
-      "inline-flex items-center gap-2 rounded-full border px-4 py-2 text-sm font-semibold transition-colors",
+      "inline-flex items-center gap-2 rounded-full border px-4 py-2 text-sm font-semibold transition-colors focus-visible:border-lavender-400 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-lavender-100",
       active
         ? "border-lavender-500 bg-lavender-100 text-lavender-700"
         : "border-line bg-white text-ink-soft hover:border-lavender-400"
@@ -125,14 +272,17 @@ export default function MarketplacePage() {
             Second-hand academic essentials
           </h1>
           <p className="mt-2 text-ink-soft">
-            Buy textbooks, drafters, calculators and art supplies from fellow
-            students, or list your own for the next batch.
+            Buy stationery and study essentials from fellow students, or list
+            your own for the next batch.
           </p>
         </div>
         {user ? (
           <Button
             size="lg"
-            onClick={() => setShowForm(true)}
+            onClick={() => {
+              setEditing(null);
+              setShowForm(true);
+            }}
             leftIcon={<Plus size={18} />}
           >
             List an item
@@ -146,13 +296,18 @@ export default function MarketplacePage() {
 
       {notice && (
         <div
-          role="status"
-          className="mt-6 flex items-center justify-between gap-3 rounded-2xl bg-mint-100 px-5 py-3 text-sm font-medium text-mint-600"
+          role={notice.tone === "error" ? "alert" : "status"}
+          className={cn(
+            "mt-6 flex items-center justify-between gap-3 rounded-2xl px-5 py-3 text-sm font-medium",
+            notice.tone === "error"
+              ? "bg-peach-100 text-peach-600"
+              : "bg-mint-100 text-mint-600"
+          )}
         >
-          <span>{notice}</span>
+          <span>{notice.text}</span>
           <button
             type="button"
-            onClick={() => setNotice("")}
+            onClick={() => setNotice(null)}
             className="font-bold underline"
           >
             Dismiss
@@ -160,27 +315,29 @@ export default function MarketplacePage() {
         </div>
       )}
 
-      {/* Category chips */}
+      {/* Category chips = category filters */}
       <div
         role="group"
         aria-label="Filter by category"
         className="no-scrollbar -mx-4 mt-8 flex gap-2 overflow-x-auto px-4 pb-1 sm:mx-0 sm:px-0"
       >
-        {[{ slug: "all" as const, label: "All" }, ...LISTING_CATEGORIES].map((item) => (
-          <button
-            key={item.slug}
-            type="button"
-            aria-pressed={category === item.slug}
-            onClick={() => setCategory(item.slug)}
-            className={cn("shrink-0", toggleClass(category === item.slug))}
-          >
-            {item.label}
-          </button>
-        ))}
+        {[{ slug: "all", label: "All" }, ...categories.map((c) => ({ slug: c.slug, label: c.name }))].map(
+          (item) => (
+            <button
+              key={item.slug}
+              type="button"
+              aria-pressed={category === item.slug}
+              onClick={() => setCategory(item.slug)}
+              className={cn("shrink-0", toggleClass(category === item.slug))}
+            >
+              {item.label}
+            </button>
+          )
+        )}
       </div>
 
       {/* Toolbar */}
-      <div className="mt-5 grid gap-3 md:grid-cols-[1fr_auto_auto_auto]">
+      <div className="mt-5 grid gap-3 md:grid-cols-[1fr_auto_auto]">
         <div className="relative">
           <Search
             size={18}
@@ -190,26 +347,11 @@ export default function MarketplacePage() {
             type="search"
             value={query}
             onChange={(event) => setQuery(event.target.value)}
-            placeholder="Search listings, colleges or cities"
+            placeholder="Search listings"
             aria-label="Search listings"
             className="h-12 w-full rounded-full border border-line bg-white pl-11 pr-4 text-sm focus:border-lavender-400 focus:outline-none focus:ring-4 focus:ring-lavender-100"
           />
         </div>
-        <select
-          value={condition}
-          onChange={(event) =>
-            setCondition(event.target.value as ListingCondition | "all")
-          }
-          aria-label="Filter by condition"
-          className="h-12 rounded-full border border-line bg-white px-4 text-sm font-medium focus:border-lavender-400 focus:outline-none focus:ring-4 focus:ring-lavender-100"
-        >
-          <option value="all">Any condition</option>
-          {LISTING_CONDITIONS.map((item) => (
-            <option key={item} value={item}>
-              {item}
-            </option>
-          ))}
-        </select>
         <input
           type="number"
           inputMode="numeric"
@@ -235,28 +377,16 @@ export default function MarketplacePage() {
       </div>
 
       {/* Quick toggles */}
-      {(hasInterests || user) && (
+      {user && (
         <div className="mt-4 flex flex-wrap gap-2">
-          {hasInterests && (
-            <button
-              type="button"
-              aria-pressed={forMe}
-              onClick={() => setForMe((v) => !v)}
-              className={toggleClass(forMe)}
-            >
-              <Sparkles size={16} /> Matches my interests
-            </button>
-          )}
-          {user && (
-            <button
-              type="button"
-              aria-pressed={onlyMine}
-              onClick={() => setOnlyMine((v) => !v)}
-              className={toggleClass(onlyMine)}
-            >
-              <UserRound size={16} /> My listings
-            </button>
-          )}
+          <button
+            type="button"
+            aria-pressed={onlyMine}
+            onClick={() => setOnlyMine((v) => !v)}
+            className={toggleClass(onlyMine)}
+          >
+            <UserRound size={16} /> My listings
+          </button>
         </div>
       )}
 
@@ -264,28 +394,52 @@ export default function MarketplacePage() {
       <p className="mb-5 mt-6 text-sm text-ink-soft" aria-live="polite">
         Showing <strong className="text-ink">{visible.length}</strong>{" "}
         {visible.length === 1 ? "listing" : "listings"}
-        {onlyMine ? " (including sold items)" : ""}
+        {onlyMine ? " (including sold and out-of-stock items)" : ""}
       </p>
 
-      {visible.length === 0 ? (
+      {(loading && !onlyMine) || (onlyMine && mineLoading && mine.length === 0) ? (
+        <div className="grid place-items-center py-20">
+          <LoadingSpinner size="lg" label="Loading listings" />
+        </div>
+      ) : visible.length === 0 ? (
         <div className="mx-auto flex max-w-md flex-col items-center py-14 text-center">
           <span className="grid h-20 w-20 place-items-center rounded-full bg-lavender-100 text-lavender-600">
             <SearchX size={36} strokeWidth={1.6} />
           </span>
           <h2 className="mt-6 text-2xl font-bold">
-            {onlyMine ? "You haven't listed anything yet" : "No listings found"}
+            {loadFailed
+              ? "Couldn't load listings"
+              : mineFailed && onlyMine
+                ? "Couldn't load your listings"
+                : onlyMine
+                  ? mine.length > 0
+                    ? "No listings match your filters"
+                    : "You haven't listed anything yet"
+                  : "No listings found"}
           </h2>
           <p className="mt-2 text-ink-soft">
-            {onlyMine
-              ? "Sell your old textbooks and tools to students who need them."
-              : "Try different keywords or clear the filters."}
+            {loadFailed || (mineFailed && onlyMine)
+              ? "The store is waking up or unreachable. Try again in a moment."
+              : onlyMine && mine.length === 0
+                ? "Sell your old textbooks and tools to students who need them."
+                : "Try different keywords or clear the filters."}
           </p>
           <div className="mt-6 flex flex-wrap justify-center gap-3">
-            <Button variant="outline" onClick={clearFilters}>
-              Clear Filters
-            </Button>
+            {loadFailed || (mineFailed && onlyMine) ? (
+              <Button onClick={refresh}>Try Again</Button>
+            ) : (
+              <Button variant="outline" onClick={clearFilters}>
+                Clear Filters
+              </Button>
+            )}
             {user && (
-              <Button onClick={() => setShowForm(true)} leftIcon={<Plus size={16} />}>
+              <Button
+                onClick={() => {
+                  setEditing(null);
+                  setShowForm(true);
+                }}
+                leftIcon={<Plus size={16} />}
+              >
                 List an item
               </Button>
             )}
@@ -293,14 +447,18 @@ export default function MarketplacePage() {
         </div>
       ) : (
         <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
-          {visible.map((listing) => (
+          {visible.map((product) => (
             <ListingCard
-              key={listing.id}
-              listing={listing}
-              isOwner={user !== null && listing.sellerId === user.id}
-              onContact={setContactListing}
-              onToggleSold={toggleSold}
-              onDelete={deleteListing}
+              key={product.id}
+              product={product}
+              isOwner={mineIds.has(product.id)}
+              busy={busyId === product.id}
+              onEdit={(target) => {
+                setEditing(target);
+                setShowForm(true);
+              }}
+              onToggleSold={handleToggleSold}
+              onDelete={handleDelete}
             />
           ))}
         </div>
@@ -308,22 +466,28 @@ export default function MarketplacePage() {
 
       <Modal
         open={showForm}
-        onClose={() => setShowForm(false)}
-        title="List an item for sale"
+        onClose={closeForm}
+        title={editing ? "Edit listing" : "List an item for sale"}
         size="lg"
       >
         {showForm && (
           <ListingForm
-            onDone={() => setShowForm(false)}
-            onCreated={handleCreated}
+            listing={editing}
+            onDone={closeForm}
+            onSaved={() => {
+              const wasEdit = editing !== null;
+              closeForm();
+              setNotice({
+                text: wasEdit
+                  ? "Listing updated."
+                  : "Your listing is now live in Buy & Sell.",
+                tone: "success",
+              });
+              refresh();
+            }}
           />
         )}
       </Modal>
-
-      <ContactSellerModal
-        listing={contactListing}
-        onClose={() => setContactListing(null)}
-      />
     </div>
   );
 }

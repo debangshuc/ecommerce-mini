@@ -29,6 +29,7 @@ class ProductOut(CamelModel):
     brand: str | None = None
     tags: list[str] | None = None
     discounted_price: float | None = None
+    is_sold: bool = False
 
 
 class ProductListResponse(CamelModel):

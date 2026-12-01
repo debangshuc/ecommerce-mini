@@ -1,4 +1,11 @@
-import { apiFetch } from "./api";
+import {
+  ApiError,
+  API_BASE_URL,
+  apiFetch,
+  clearSession,
+  readSession,
+  refreshSessionTokens,
+} from "./api";
 import { products } from "@/data/products";
 import type { AvailabilityFilter, Product, SortOption } from "@/types/product";
 
@@ -55,6 +62,114 @@ export async function fetchSimilarProducts(id: string): Promise<Product[]> {
     `/products/${encodeURIComponent(id)}/similar`
   );
   return items.map(normalizeProduct);
+}
+
+// --- Sell: manage own listings (FR-14–FR-16) ---------------------------------
+
+export interface ListingInput {
+  name: string;
+  description: string;
+  categorySlug: string;
+  price: number;
+  stock: number;
+  image: string;
+}
+
+/** PATCH /api/products/{id} body — seller-only subset update. The backend's
+ *  ProductUpdateRequest has no category field, so it's excluded here. */
+export type ListingPatch = Partial<Omit<ListingInput, "categorySlug">> & {
+  isSold?: boolean;
+};
+
+/** GET /api/my/listings — the signed-in seller's listings in any state (FR-15). */
+export async function fetchMyListings(): Promise<Product[]> {
+  const items = await apiFetch<Product[]>("/my/listings");
+  return items.map(normalizeProduct);
+}
+
+/** POST /api/products — a validated listing goes live immediately (FR-14/16). */
+export async function createListing(input: ListingInput): Promise<Product> {
+  return normalizeProduct(
+    await apiFetch<Product>("/products", {
+      method: "POST",
+      body: JSON.stringify(input),
+    })
+  );
+}
+
+/** PATCH /api/products/{id} — seller-only subset update (price/stock/isSold/…). */
+export async function updateListing(
+  id: string,
+  patch: ListingPatch
+): Promise<Product> {
+  return normalizeProduct(
+    await apiFetch<Product>(`/products/${encodeURIComponent(id)}`, {
+      method: "PATCH",
+      body: JSON.stringify(patch),
+    })
+  );
+}
+
+/** DELETE /api/products/{id} — seller-only hard delete (order history safe). */
+export async function deleteListing(id: string): Promise<void> {
+  await apiFetch<{ ok?: boolean }>(`/products/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+  });
+}
+
+/**
+ * POST /api/uploads/image (multipart, ≤5 MB) → the public Storage URL.
+ * Raw fetch: apiFetch always sends JSON content-type, which would break the
+ * multipart boundary. On 401 the session is refreshed once (shared refresher)
+ * and the request retried with the fresh token; failure clears the session.
+ */
+export async function uploadImage(file: File): Promise<string> {
+  const parseError = async (response: Response): Promise<ApiError> => {
+    let detail = response.statusText;
+    try {
+      const parsed: unknown = await response.json();
+      if (
+        typeof parsed === "object" &&
+        parsed !== null &&
+        typeof (parsed as { detail?: unknown }).detail === "string"
+      ) {
+        detail = (parsed as { detail: string }).detail;
+      }
+    } catch {
+      // Non-JSON error body — keep the status text.
+    }
+    return new ApiError(detail, response.status);
+  };
+
+  const send = (token: string | null) => {
+    const headers: Record<string, string> = {};
+    if (token) headers["Authorization"] = `Bearer ${token}`;
+    const body = new FormData();
+    body.append("file", file);
+    return fetch(`${API_BASE_URL}/uploads/image`, {
+      method: "POST",
+      headers,
+      body,
+    });
+  };
+
+  const session = readSession();
+  let response = await send(session?.accessToken ?? null);
+  if (response.status === 401 && session) {
+    const refreshed = await refreshSessionTokens();
+    if (!refreshed) {
+      clearSession();
+      throw new ApiError("Your session expired — log in again.", 401);
+    }
+    response = await send(refreshed.accessToken);
+  }
+  if (!response.ok) throw await parseError(response);
+
+  const data = (await response.json()) as { url?: unknown };
+  if (typeof data.url !== "string") {
+    throw new ApiError("Upload succeeded but returned no URL", response.status);
+  }
+  return data.url;
 }
 
 /** The API sends rating 0 for unrated products; the UI treats absent as none.

@@ -13,6 +13,8 @@ export interface Product {
   popularity?: number; // mock value used for "Popularity" sorting
   brand?: string;
   tags?: string[];
+  /** Set by the backend when the seller marks the listing sold (FR-15/16). */
+  isSold?: boolean;
 }
 
 export interface Category {

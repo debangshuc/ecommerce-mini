@@ -109,6 +109,14 @@ function refreshSession(refreshToken: string): Promise<SessionTokens | null> {
   return refreshInFlight;
 }
 
+/** Shared refresh entry point for helpers that bypass apiFetch (e.g. the
+ *  multipart upload, which cannot send a JSON content-type). */
+export async function refreshSessionTokens(): Promise<SessionTokens | null> {
+  const session = readSession();
+  if (!session) return null;
+  return refreshSession(session.refreshToken);
+}
+
 /**
  * Small wrapper around fetch for the backend API. Attaches the Bearer token
  * when a session exists; on 401, refreshes the session once and retries the
