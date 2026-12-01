@@ -28,6 +28,9 @@ export function ProductDetailView({ id }: { id: string }) {
   const [product, setProduct] = useState<Product | null>(null);
   const [related, setRelated] = useState<Product[]>([]);
   const [loading, setLoading] = useState(true);
+  /** True when the API fetch failed and we fell back to the mock catalog —
+   *  those pages render for legacy links only and can't be reviewed. */
+  const [isMock, setIsMock] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -35,6 +38,7 @@ export function ProductDetailView({ id }: { id: string }) {
       setLoading(true);
       setProduct(null);
       setRelated([]);
+      setIsMock(false);
       try {
         const [fetched, similar] = await Promise.all([
           fetchProduct(id),
@@ -47,6 +51,7 @@ export function ProductDetailView({ id }: { id: string }) {
         if (cancelled) return;
         const fallback = getProductById(id);
         if (fallback) {
+          setIsMock(true);
           setProduct(fallback);
           setRelated(getRelatedProducts(fallback, 4));
         }
@@ -109,8 +114,10 @@ export function ProductDetailView({ id }: { id: string }) {
 
       <ProductDetails product={product} />
 
-      {/* key: explicit per-product isolation for client-side related-nav */}
-      <ReviewsSection key={product.id} productId={product.id} />
+      {/* Mock-fallback pages (legacy links) aren't real products — no reviews. */}
+      {!isMock && (
+        <ReviewsSection key={product.id} productId={product.id} />
+      )}
 
       {related.length > 0 && (
         <section className="mt-16 lg:mt-24">
