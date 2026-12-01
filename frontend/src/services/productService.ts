@@ -7,7 +7,12 @@ import {
   refreshSessionTokens,
 } from "./api";
 import { products } from "@/data/products";
-import type { AvailabilityFilter, Product, SortOption } from "@/types/product";
+import type {
+  AvailabilityFilter,
+  Product,
+  ProductReview,
+  SortOption,
+} from "@/types/product";
 
 // --- API-backed reads (F3) ----------------------------------------------------
 //
@@ -114,6 +119,27 @@ export async function updateListing(
 export async function deleteListing(id: string): Promise<void> {
   await apiFetch<{ ok?: boolean }>(`/products/${encodeURIComponent(id)}`, {
     method: "DELETE",
+  });
+}
+
+// --- Reviews (specs/03; FR-20/FR-21) -----------------------------------------
+
+/** GET /api/products/{id}/reviews — public, newest-first. */
+export async function fetchProductReviews(id: string): Promise<ProductReview[]> {
+  const body = await apiFetch<{ items: ProductReview[] }>(
+    `/products/${encodeURIComponent(id)}/reviews`
+  );
+  return body.items;
+}
+
+/** POST /api/products/{id}/reviews — buyer-only (server enforces FR-20). */
+export async function submitProductReview(
+  id: string,
+  input: { rating: number; comment?: string }
+): Promise<ProductReview> {
+  return apiFetch<ProductReview>(`/products/${encodeURIComponent(id)}/reviews`, {
+    method: "POST",
+    body: JSON.stringify(input),
   });
 }
 

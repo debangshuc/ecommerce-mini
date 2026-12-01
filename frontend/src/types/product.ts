@@ -34,3 +34,12 @@ export type SortOption =
   | "name-asc";
 
 export type AvailabilityFilter = "all" | "in-stock";
+
+/** A product review (specs/03 GET/POST /products/{id}/reviews; FR-20/21). */
+export interface ProductReview {
+  id: string;
+  userName: string;
+  rating: number; // 1–5
+  comment: string | null;
+  createdAt: string; // ISO timestamp
+}

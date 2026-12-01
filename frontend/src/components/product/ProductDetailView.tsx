@@ -14,6 +14,7 @@ import { EmptyState } from "@/components/ui/EmptyState";
 import { SectionHeading } from "@/components/ui/SectionHeading";
 import { ProductCard } from "@/components/product/ProductCard";
 import { ProductDetails } from "@/components/product/ProductDetails";
+import { ReviewsSection } from "@/components/product/ReviewsSection";
 import { LoadingSpinner } from "@/components/ui/LoadingSpinner";
 import type { Product } from "@/types/product";
 
@@ -107,6 +108,9 @@ export function ProductDetailView({ id }: { id: string }) {
       </nav>
 
       <ProductDetails product={product} />
+
+      {/* key: explicit per-product isolation for client-side related-nav */}
+      <ReviewsSection key={product.id} productId={product.id} />
 
       {related.length > 0 && (
         <section className="mt-16 lg:mt-24">

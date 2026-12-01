@@ -123,9 +123,24 @@ export function sellSchema(mode: "create" | "edit") {
   });
 }
 
+/** FR-20: 1–5 rating + optional comment (≤1000 chars, backend limit). */
+export const reviewSchema = z.object({
+  rating: z
+    .number({ error: "Pick a star rating" }) // zod v4 idiom
+    .int()
+    .min(1, "Pick a star rating")
+    .max(5, "Pick a star rating"),
+  comment: z
+    .string()
+    .trim()
+    .max(1000, "Comment must be at most 1000 characters")
+    .optional(),
+});
+
 export type LoginValues = z.infer<typeof loginSchema>;
 export type SignupValues = z.infer<typeof signupSchema>;
 export type CheckoutValues = z.infer<typeof checkoutSchema>;
 export type AddressValues = z.infer<typeof addressSchema>;
 export type ProfileValues = z.infer<typeof profileSchema>;
 export type SellValues = z.infer<ReturnType<typeof sellSchema>>;
+export type ReviewValues = z.infer<typeof reviewSchema>;
