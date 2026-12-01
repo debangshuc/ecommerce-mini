@@ -15,6 +15,8 @@ export interface Product {
   tags?: string[];
   /** Set by the backend when the seller marks the listing sold (FR-15/16). */
   isSold?: boolean;
+  /** Per-listing view count — only on /my/listings payloads (Stretch, FR-15). */
+  viewCount?: number;
 }
 
 export interface Category {

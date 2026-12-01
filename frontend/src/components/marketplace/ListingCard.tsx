@@ -95,6 +95,8 @@ export function ListingCard({
             : outOfStock
               ? "No units left"
               : `${product.stock} ${product.stock === 1 ? "unit" : "units"} available`}
+          {isOwner && product.viewCount !== undefined &&
+            ` · ${product.viewCount} ${product.viewCount === 1 ? "view" : "views"}`}
         </p>
 
         <div className={cn("mt-auto flex flex-wrap gap-2 pt-3", !isOwner && "justify-end")}>
